@@ -1,0 +1,24 @@
+@import "tailwindcss";
+
+@theme {
+  --color-lemon: #FFF27A;
+  --color-charcoal: #2F3437;
+  --color-lavender: #B9A6F2;
+  --font-sans: Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: var(--color-lemon);
+    color: var(--color-charcoal);
+    font-family: var(--font-sans);
+    min-height: 100%;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  :focus-visible {
+    outline: 3px solid var(--color-lavender);
+    outline-offset: 2px;
+  }
+}
