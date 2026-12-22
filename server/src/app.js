@@ -3,9 +3,13 @@ import express from 'express';
 import helmet from 'helmet';
 import { env } from './config/env.js';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
+import { createAskRouter } from './routes/ask.js';
 import { createAuthRouter } from './routes/auth.js';
+import { createChatRouter } from './routes/chat.js';
 import healthRouter from './routes/health.js';
 import { createMatchesRouter } from './routes/matches.js';
+import { createPredictionsRouter } from './routes/predictions.js';
+import { createPushRouter } from './routes/push.js';
 
 export function createApp(options = {}) {
   const app = express();
@@ -37,11 +41,32 @@ export function createApp(options = {}) {
 
   app.use('/api/health', healthRouter);
   app.use('/api/auth', createAuthRouter({ loginRateLimiter: options.loginRateLimiter }));
+  app.use('/api/push', createPushRouter({ pushService: options.pushService }));
   app.use(
     '/api/matches',
     createMatchesRouter({
       simulators: options.simulators,
       onBall: options.onBall,
+      onOverComplete: options.onOverComplete,
+      onInningsComplete: options.onInningsComplete,
+    })
+  );
+  app.use('/api/matches/:id', createPredictionsRouter());
+  app.use(
+    '/api/matches/:id',
+    createChatRouter({
+      rateLimiter: options.chatRateLimiter,
+      moderate: options.moderateChat,
+      onChatMessage: options.onChatMessage,
+    })
+  );
+  app.use(
+    '/api/matches/:id',
+    createAskRouter({
+      rateLimiter: options.askRateLimiter,
+      answerQuestion: options.answerQuestion,
+      llmGenerate: options.llmGenerate,
+      llmConfig: options.llmConfig,
     })
   );
 

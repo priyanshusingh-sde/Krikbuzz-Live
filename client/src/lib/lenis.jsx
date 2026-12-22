@@ -12,14 +12,14 @@ export function SmoothScrollProvider({ children }) {
     }
 
     const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-
     if (prefersReducedMotion) {
       return undefined;
     }
 
     const lenis = new Lenis({
-      duration: 1.05,
+      duration: 1.0,
       smoothWheel: true,
+      prevent: (node) => Boolean(node?.closest?.('[data-lenis-prevent]')),
     });
 
     let rafId = 0;

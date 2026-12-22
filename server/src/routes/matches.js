@@ -23,12 +23,14 @@ export function createMatchesRouter(options = {}) {
   const router = Router();
   const simulators = options.simulators ?? new Map();
   const onBall = options.onBall ?? null;
+  const onOverComplete = options.onOverComplete ?? null;
+  const onInningsComplete = options.onInningsComplete ?? null;
 
   const getOrCreateSimulator = async (matchId) => {
     if (simulators.has(matchId)) {
       return simulators.get(matchId);
     }
-    const sim = new MatchSimulator({ matchId, onBall });
+    const sim = new MatchSimulator({ matchId, onBall, onOverComplete, onInningsComplete });
     await sim.init();
     simulators.set(matchId, sim);
     return sim;

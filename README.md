@@ -1,97 +1,168 @@
 # Krikbuzz Live
 
-A real-time mobile-first cricket match centre with AI commentary, grounded match Q&A, over predictions, fan chat, and replay-safe WebSocket delivery.
+A real-time, mobile-first cricket match centre with replay-safe WebSockets, over predictions, moderated fan chat, grounded AI commentary, intent-routed **Ask the match** (with voice input), offline PWA scorecard, Web Push wicket alerts, and optional Redis multi-instance scaling.
 
-## Monorepo Structure
+---
 
-```text
-.
-├── client/          # React + Vite + Tailwind CSS + React Router + Motion + Lenis
-├── server/          # Node + Express + Mongoose + native ws + Zod + Helmet + CORS
-├── scripts/dev.mjs  # Runs server and client dev servers together
-├── eslint.config.js # Shared ESLint 9 flat config for client and server
-├── .env.example     # Root environment overview
-└── package.json     # npm workspaces configuration
+## Architecture
+
+```mermaid
+flowchart LR
+  Client["React + Vite PWA<br/>(Offline Scorecard, Voice Ask, Push)"]
+  API1["Server Instance A<br/>(Express + ws /ws)"]
+  API2["Server Instance B<br/>(Express + ws /ws)"]
+  Redis["Redis (optional)<br/>Pub/Sub · Leader Lock · Rate Limits"]
+  Mongo["MongoDB<br/>(Users, Matches, Balls, Predictions, Chat, PushSubs)"]
+  LLM["LLM Provider<br/>(Gemini / Groq / OpenRouter / OpenAI)"]
+  Push["Web Push (VAPID)<br/>Wicket Alerts"]
+
+  Client <-->|"HTTP + WS /ws?matchId=demo&since=seq"| API1
+  Client <-->|"HTTP + WS"| API2
+  API1 <-->|"krikbuzz:events + lock + rl"| Redis
+  API2 <-->|"krikbuzz:events + lock + rl"| Redis
+  API1 <--> Mongo
+  API2 <--> Mongo
+  API1 -.->|"Moderation, Commentary, Ask, Summary"| LLM
+  API1 -.->|"Wickets only"| Push
+  Push -.-> Client
 ```
 
-## Tech Stack
+- **Monorepo**: `client/` (React 18, Vite 6, Tailwind CSS v4, React Router, Motion, Lenis, PWA Service Worker) and `server/` (Express, Mongoose, native `ws`, Zod, Helmet, CORS, bcrypt, JWT, ioredis, web-push).
+- **Single-leader simulator**: When `REDIS_URL` is set, instances contend for a renewing distributed leader lock (`krikbuzz:simulator:leader:demo`). Only the lock holder advances the `demo` match every 2.5 seconds; other instances stay synchronized via Redis pub/sub.
+- **No-gap, no-duplicate replay**: On `/ws?matchId=<id>&since=<seq>`, sockets register in buffering mode **before** querying MongoDB, emit DB rows with `seq > since` in ascending order, flush buffered live balls deduplicated by `lastSentSeq`, then flip synchronously to live mode.
+- **Theme (60 / 30 / 10)**: Lemon yellow `#FFF27A` (background), Charcoal `#2F3437` (scoreboard, nav, cards, text), Lavender `#B9A6F2` (buttons, highlights, active tabs). Charcoal text on yellow/lavender; yellow/white text on charcoal.
 
-- **Frontend (`/client`)**: React 18, Vite, Tailwind CSS v4, React Router, Motion (`framer-motion`), Lenis
-- **Backend (`/server`)**: Node.js (>=20), Express, MongoDB + Mongoose, native `ws` WebSockets, Zod, Helmet, CORS
-- **Testing & Quality**: Vitest, Supertest, Testing Library, ESLint 9
-
-## Theme (60 / 30 / 10)
-
-- **60% Lemon yellow** `#FFF27A` — Page background
-- **30% Charcoal** `#2F3437` — Scoreboard, navigation, cards, primary text
-- **10% Lavender** `#B9A6F2` — Buttons, highlights, active tabs
-
-Contrast guideline: charcoal text on yellow/lavender; yellow or white text on charcoal.
+---
 
 ## Local Setup
 
-1. **Install dependencies** from the monorepo root:
+```bash
+# 1. Install all workspace dependencies
+npm install
 
-   ```bash
-   npm install
-   ```
+# 2. Copy environment templates
+cp server/.env.example server/.env
+cp client/.env.example client/.env
 
-2. **Configure environment files**:
+# 3. Start Express (:4000) and Vite (:5173) together
+npm run dev
+```
 
-   ```bash
-   cp server/.env.example server/.env
-   cp client/.env.example client/.env
-   ```
+On Windows PowerShell:
 
-   On PowerShell:
+```powershell
+Copy-Item server/.env.example server/.env
+Copy-Item client/.env.example client/.env
+npm run dev
+```
 
-   ```powershell
-   Copy-Item server/.env.example server/.env
-   Copy-Item client/.env.example client/.env
-   ```
-
-3. **Run development servers** (starts Express on `:4000` and Vite on `:5173`):
-
-   ```bash
-   npm run dev
-   ```
-
-   Or run individually:
-
-   ```bash
-   npm run dev:server
-   npm run dev:client
-   ```
-
-   Vite proxies `/api` and `/ws` to `http://localhost:4000` during local development.
-
-## Available Scripts
+### Key Scripts
 
 | Command | Description |
 | --- | --- |
-| `npm run dev` | Start client and server in watch mode |
-| `npm run build` | Build the production frontend bundle (`client/dist`) |
-| `npm run start` | Start the Express server (`server/src/server.js`) |
-| `npm run lint` | Run ESLint across the monorepo |
-| `npm run lint:fix` | Auto-fix lint issues |
-| `npm test` | Run server and client Vitest suites |
-| `npm run test:server` | Run server Vitest + Supertest tests |
-| `npm run test:client` | Run client Vitest + Testing Library tests |
+| `npm run dev` | Run server and client in watch mode |
+| `npm run build` | Build production frontend bundle (`client/dist`) |
+| `npm run start` | Start production Express + WebSocket server |
+| `npm run lint` | Run ESLint across client and server |
+| `npm test` | Run all server and client Vitest suites |
+| `npm run loadtest:ws` | Open 50 WS clients, test reconnect replay, report per-ball latency |
+| `npm run seed:admin --workspace=server` | Seed/promote admin from `ADMIN_EMAIL` / `ADMIN_PASSWORD` |
 
-## Server Architecture
+---
 
-- `server/src/app.js` exports `createApp(options)` separately from process boot so Supertest can test the Express app without opening a network port or requiring a live MongoDB connection.
-- `server/src/server.js` validates environment variables, connects to MongoDB, starts the HTTP server, and handles graceful shutdown.
-- `server/src/middleware/errorHandler.js` provides `AppError`, `notFoundHandler` (`404`), and centralized `errorHandler` mapping Zod, JSON parse, Mongoose, CORS, and unexpected errors consistently.
+## Environment Variables
 
-### Implemented Endpoints (Step 1)
+### Server (`server/.env`)
 
-| Method | Path | Response |
+| Variable | Default | Purpose |
 | --- | --- | --- |
-| `GET` | `/api/health` | `{ "status": "ok" }` |
+| `NODE_ENV` | `development` | `development`, `test`, or `production` |
+| `PORT` | `4000` | HTTP + WebSocket port |
+| `CORS_ORIGIN` | `http://localhost:5173` | Comma-separated allowed browser origins |
+| `MONGODB_URI` | `mongodb://127.0.0.1:27017/krikbuzz_live` | MongoDB connection string |
+| `JWT_SECRET` | dev fallback *(required ≥16 chars in prod)* | HS256 JWT signing secret |
+| `JWT_EXPIRES_IN` | `7d` | JWT expiry duration |
+| `BCRYPT_ROUNDS` | `10` | bcrypt cost factor |
+| `ADMIN_EMAIL` / `ADMIN_PASSWORD` / `ADMIN_NAME` | blank | Optional admin seed (skipped if blank) |
+| `LOGIN_RATE_LIMIT_WINDOW_MS` / `LOGIN_RATE_LIMIT_MAX` | `900000` / `10` | Login rate limit window & cap |
+| `ENABLE_SIMULATOR` | `true` | Enable always-live `demo` ball simulator |
+| `SIMULATOR_INTERVAL_MS` | `2500` | Delay between emitted deliveries |
+| `KEEP_OLD_CYCLES` | `5` | Number of historical match cycles retained |
+| `LLM_PROVIDER` | `auto` | `auto`, `gemini`, `groq`, `openrouter`, `openai`, `none` |
+| `LLM_API_KEY` *(or `GEMINI_API_KEY` / `GROQ_API_KEY` / `OPENROUTER_API_KEY` / `OPENAI_API_KEY`)* | blank | Server-only API key (falls back to templates when unset) |
+| `LLM_MODEL` / `LLM_BASE_URL` | provider default | Override model or API base URL |
+| `MODERATION_TIMEOUT_MS` | `2000` | Timeout for Layer 2 LLM chat moderation |
+| `AI_TIMEOUT_MS` / `AI_MAX_RETRIES` / `LLM_MAX_RPM` | `4000` / `2` / `30` | Timeout, retry, and rolling RPM limit for AI calls |
+| `ASK_RATE_LIMIT_WINDOW_MS` / `ASK_RATE_LIMIT_MAX` | `60000` / `15` | Rate limit on `POST /api/matches/:id/ask` |
+| `REDIS_URL` | blank | Optional Redis URL for pub/sub, leader lock & shared rate limits |
+| `INSTANCE_ID` | random | Optional unique server instance identifier |
+| `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` / `VAPID_SUBJECT` | blank | Optional Web Push keys (`npx web-push generate-vapid-keys`) |
+
+### Client (`client/.env`)
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `VITE_API_URL` | empty (uses Vite proxy) | Backend HTTP origin in production |
+| `VITE_WS_URL` | empty (uses Vite proxy) | Backend WS origin (`wss://.../ws`) in production |
+
+---
+
+## API & WebSocket Contract
+
+| Method / Protocol | Path | Auth | Description |
+| --- | --- | --- | --- |
+| `GET` | `/api/health` | Public | Returns `{ "status": "ok" }` |
+| `POST` | `/api/auth/signup` | Public | Creates `fan` (ignores any client `role`), returns `{ token, user }` |
+| `POST` | `/api/auth/login` | Public (rate limited) | Verifies credentials, returns `{ token, user }` |
+| `GET` | `/api/matches` | Public | Lists matches with live computed scorecards |
+| `GET` | `/api/matches/:id/balls?since=<seq>` | Public | Returns `{ balls: [...] }` strictly after `seq` in ascending order |
+| `POST` | `/api/matches/:id/simulate` | Admin | Emits `count` (1–30) deliveries and broadcasts over WS |
+| `POST` | `/api/matches/:id/predictions` | Fan / Admin | `{ innings, over, bucket }` where bucket is `0-5`, `6-10`, or `11+` |
+| `GET` | `/api/matches/:id/leaderboard` | Public | Ranked fan leaderboard (`?scope=all\|cycle`, default `all`) |
+| `POST` | `/api/matches/:id/chat` | Fan / Admin | `{ text }` — 5 msgs/10s sliding window (`429`), two-layer moderation (`422`) |
+| `POST` | `/api/matches/:id/ask` | Public (rate limited) | `{ question }` — returns grounded `{ answer }` |
+| `GET` | `/api/push/public-key` | Public | Returns `{ enabled, publicKey }` for Web Push |
+| `POST` / `DELETE` | `/api/push/subscribe` | Public | Save or remove a Web Push subscription for wicket alerts |
+| `WS` | `/ws?matchId=<id>&since=<seq>` | Public | Streams `ready`, `ball`, `commentary`, `leaderboard`, `chat`, `innings_summary` |
+
+---
+
+## Assumptions & Design Decisions
+
+1. **Over numbering (1-indexed)**: Overs are numbered `1` through `oversPerInnings` (`1..5` for `demo`). Within each over, `ball` is the 1-indexed legal delivery slot (`1..6`). Wides and no-balls carry `isLegal: false`, share the current `ball` slot, and do **not** increment legal balls or overs. Scoreboard notation (`0.1`–`0.5`, `1.0`) counts legal balls only; run rate is `runs / (legalBalls / 6)`.
+2. **Prediction locking & cycle isolation**: Predictions lock (`409`) as soon as **any** delivery (including a wide or no-ball) exists for `(matchId, cycle, innings, over)`. Fans may predict the next over while the current over is in progress. The server always assigns `cycle = match.currentCycle` so looping matches never collide across cycles, backed by the unique compound index `(matchId, cycle, userId, innings, over)`.
+3. **Adjacent bucket assumption**: Buckets are ordered `0-5` (0), `6-10` (1), `11+` (2):
+   - Exact match (distance `0`) → **10 points**
+   - Adjacent bucket (distance `1`: `0-5 ↔ 6-10` or `6-10 ↔ 11+`) → **3 points**
+   - Opposite ends (distance `2`: `0-5 ↔ 11+`) → **0 points**
+   - All runs in the over count (`runsOffBat + extras`). Scoring is idempotent (`status: "pending"` filter).
+4. **Looping `demo` match & pruning**: `Match.lastSeq` increments atomically via `findOneAndUpdate` `$inc` and **never resets** across cycles. On restart, simulator state reconstructs from MongoDB. Old cycles beyond `KEEP_OLD_CYCLES` are pruned to bound storage.
+5. **AI grounding & graceful degradation**:
+   - Commentary is generated asynchronously once per ball strictly from that delivery's data and never blocks ball fan-out.
+   - `POST /api/matches/:id/ask` restricts the LLM to picking an allowed intent, computes facts from MongoDB (`currentCycle` only), and verifies every number in the phrased answer exists in the facts — rejecting hallucinations and falling back to deterministic templates. Unanswerable questions and prompt injections return a safe refusal.
+   - Innings-end summaries always produce exactly 3 grounded highlights.
+   - When no LLM API key is configured, rate limits hit, or the provider times out, deterministic templates and the local English/Hinglish moderation blocklist continue protecting the app.
+6. **Scaling to 100,000 fans**: The primary single-node bottlenecks are per-socket memory/fan-out serialization, reconnect replay bursts against MongoDB, LLM rate limits/cost, and in-memory rate limits. This repo mitigates them via single serialization per broadcast, Redis pub/sub across horizontal WS nodes, Redis-backed rate limits, a single-leader simulator lock, single-flight commentary generation per ball, and cycle pruning. At 100k concurrent fans, add a recent-ball Redis ring buffer in front of MongoDB replays and serve static/PWA assets from a CDN.
+
+### Running 2 Server Instances with Redis
+
+```bash
+# Terminal 1 (leader instance runs simulator)
+PORT=4000 REDIS_URL=redis://127.0.0.1:6379 INSTANCE_ID=srv-a npm run start
+
+# Terminal 2 (standby instance receives ball, chat & leaderboard via pub/sub)
+PORT=4001 REDIS_URL=redis://127.0.0.1:6379 INSTANCE_ID=srv-b npm run start
+```
+
+Only the instance holding `krikbuzz:simulator:leader:demo` (renewed via atomic Lua script) runs the ball simulator. If Terminal 1 exits, Terminal 2 automatically acquires the lock and resumes emitting from MongoDB without resetting `seq`.
+
+### PWA, Web Push & Voice Ask
+
+- **Offline scorecard (PWA)**: Production builds register `client/public/sw.js` with `manifest.webmanifest`. The app shell is precached and `/api/matches` uses network-first caching; `localStorage` also stores the latest live scorecard snapshot so fans see the last score while offline.
+- **Web Push for wickets**: Generate keys with `npx web-push generate-vapid-keys`, set `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY` in `server/.env`, and click **Wicket Alerts** on a production/preview build (`npm run build && npm run preview --workspace=client`). Notifications fire **only** on wickets and auto-prune expired `404`/`410` subscriptions.
+- **Voice Ask the match**: Uses Web Speech API (`SpeechRecognition` / `webkitSpeechRecognition`, `en-IN`) when available and cleanly falls back to the text input on unsupported browsers.
 
 ## Deployment Recommendation
 
-- **Backend (`/server`)**: Deploy on **Render** or **Railway** (persistent Node process required for native WebSockets at `/ws` and the always-live ball simulator — avoid serverless platforms like Vercel Functions for the backend).
-- **Frontend (`/client`)**: Deploy `client/dist` on **Vercel** or **Netlify**, setting `VITE_API_URL` and `VITE_WS_URL` to your deployed backend origin and adding the frontend domain to `CORS_ORIGIN` on the server.
-- **Database**: MongoDB Atlas (free M0 cluster works for development and demos).
+- **Backend (`/server`)**: Deploy on **Render** or **Railway** (persistent Node process required for `/ws` and the ball simulator; attach managed MongoDB Atlas and optional Redis).
+- **Frontend (`/client`)**: Deploy `client/dist` on **Vercel** or **Netlify** with `VITE_API_URL` and `VITE_WS_URL` pointing to your backend origin, and add the frontend origin to `CORS_ORIGIN`.

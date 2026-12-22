@@ -293,6 +293,7 @@ export class MatchSimulator {
     this.keepCycles = options.keepCycles ?? 5;
     this.rng = options.rng ?? Math.random;
     this.onBall = options.onBall ?? null;
+    this.onOverComplete = options.onOverComplete ?? null;
     this.onInningsComplete = options.onInningsComplete ?? null;
     this.timer = null;
     this.running = false;
@@ -481,7 +482,24 @@ export class MatchSimulator {
       await this.onBall({ ball: ballObj, scorecard, match: matchObj });
     }
 
-    if (this.state.inningsComplete && !prevInningsComplete && this.onInningsComplete) {
+    const overEnded = ballObj.isLegal && this.state.legalBalls % 6 === 0;
+    const inningsJustEnded = this.state.inningsComplete && !prevInningsComplete;
+
+    if ((overEnded || inningsJustEnded) && this.onOverComplete) {
+      try {
+        await this.onOverComplete({
+          matchId: this.matchId,
+          cycle: ballObj.cycle,
+          innings: ballObj.innings,
+          over: ballObj.over,
+          inningsComplete: inningsJustEnded,
+        });
+      } catch (err) {
+        console.error(`[simulator:${this.matchId}] onOverComplete failed:`, err.message);
+      }
+    }
+
+    if (inningsJustEnded && this.onInningsComplete) {
       await this.onInningsComplete({
         matchId: this.matchId,
         cycle: this.state.cycle,
