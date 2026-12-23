@@ -41,7 +41,7 @@ const BLOCKLIST_PATTERNS = [
   /\bt+e+r+i\s+m+a+a\s+k+i\b/i,
 ];
 
-const LEET_MAP = {
+const LEET_MAP = Object.freeze({
   0: 'o',
   1: 'i',
   3: 'e',
@@ -51,7 +51,7 @@ const LEET_MAP = {
   '@': 'a',
   '$': 's',
   '!': 'i',
-};
+});
 
 export function normalizeForModeration(text) {
   const lowered = String(text ?? '')
@@ -72,26 +72,6 @@ export function normalizeForModeration(text) {
   );
 
   return { collapsed, compactSingleLetters };
-}
-
-export function checkLocalBlocklist(text) {
-  const { collapsed, compactSingleLetters } = normalizeForModeration(text);
-
-  for (const pattern of BLOCKLIST_PATTERNS) {
-    if (pattern.test(collapsed) || pattern.test(compactSingleLetters)) {
-      return {
-        allowed: false,
-        layer: 'blocklist',
-        reason: 'Message contains prohibited language',
-      };
-    }
-  }
-
-  return {
-    allowed: true,
-    layer: 'blocklist',
-    reason: null,
-  };
 }
 
 export const MODERATION_SYSTEM_PROMPT = [
@@ -131,38 +111,113 @@ function parseModerationResponse(raw) {
 }
 
 /**
- * Two-layer moderation:
- * 1) Fast deterministic local blocklist (English + Hinglish)
- * 2) LLM classifier with short timeout treating chat text strictly as untrusted data
- * If LLM is unconfigured, times out, or errors, falls back gracefully to the blocklist result.
+ * Layer 1: Deterministic English + Hinglish blocklist strategy.
  */
-export async function moderateChatMessage(text, options = {}) {
-  const blocklistResult = checkLocalBlocklist(text);
-  if (!blocklistResult.allowed) {
-    return blocklistResult;
+export class BlocklistModerator {
+  #patterns;
+
+  constructor(patterns = BLOCKLIST_PATTERNS) {
+    this.#patterns = patterns;
   }
 
-  const timeoutMs = options.timeoutMs ?? env.MODERATION_TIMEOUT_MS;
-  const llmClassify = options.llmClassify;
+  check(text) {
+    const { collapsed, compactSingleLetters } = normalizeForModeration(text);
 
-  if (llmClassify) {
+    for (const pattern of this.#patterns) {
+      if (pattern.test(collapsed) || pattern.test(compactSingleLetters)) {
+        return {
+          allowed: false,
+          layer: 'blocklist',
+          reason: 'Message contains prohibited language',
+        };
+      }
+    }
+
+    return {
+      allowed: true,
+      layer: 'blocklist',
+      reason: null,
+    };
+  }
+}
+
+/**
+ * Layer 2: Timeout-bounded LLM classifier treating chat text strictly as untrusted data.
+ */
+export class LlmModerator {
+  #timeoutMs;
+  #llmClassify;
+  #llmConfig;
+
+  constructor(options = {}) {
+    this.#timeoutMs = options.timeoutMs ?? env.MODERATION_TIMEOUT_MS;
+    this.#llmClassify = options.llmClassify ?? null;
+    this.#llmConfig = options.llmConfig;
+  }
+
+  async check(text) {
+    if (this.#llmClassify) {
+      let timer;
+      try {
+        const verdict = await Promise.race([
+          this.#llmClassify(text, {
+            systemPrompt: MODERATION_SYSTEM_PROMPT,
+            userPrompt: buildModerationUserPrompt(text),
+          }),
+          new Promise((_resolve, reject) => {
+            timer = setTimeout(() => reject(new Error('Moderation LLM timeout')), this.#timeoutMs);
+            timer.unref?.();
+          }),
+        ]);
+
+        if (verdict?.flagged) {
+          return {
+            allowed: false,
+            layer: 'llm',
+            reason: verdict.reason || 'Message flagged by moderation',
+          };
+        }
+        return {
+          allowed: true,
+          layer: 'llm',
+          reason: null,
+        };
+      } catch {
+        return {
+          allowed: true,
+          layer: 'blocklist_fallback',
+          reason: null,
+        };
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
+    const llmConfig = resolveLlmConfig(this.#llmConfig);
+    if (!llmConfig) {
+      return {
+        allowed: true,
+        layer: 'blocklist_only',
+        reason: null,
+      };
+    }
+
     try {
-      const verdict = await Promise.race([
-        llmClassify(text, {
-          systemPrompt: MODERATION_SYSTEM_PROMPT,
-          userPrompt: buildModerationUserPrompt(text),
-        }),
-        new Promise((_resolve, reject) => {
-          const t = setTimeout(() => reject(new Error('Moderation LLM timeout')), timeoutMs);
-          t.unref?.();
-        }),
-      ]);
-
-      if (verdict?.flagged) {
+      const raw = await callLlmText({
+        systemPrompt: MODERATION_SYSTEM_PROMPT,
+        userPrompt: buildModerationUserPrompt(text),
+        timeoutMs: this.#timeoutMs,
+        temperature: 0,
+        maxTokens: 100,
+        jsonMode: true,
+        config: llmConfig,
+      });
+      const verdict = parseModerationResponse(raw);
+      if (verdict.flagged) {
         return {
           allowed: false,
           layer: 'llm',
-          reason: verdict.reason || 'Message flagged by moderation',
+          reason: verdict.reason,
         };
       }
       return {
@@ -171,6 +226,7 @@ export async function moderateChatMessage(text, options = {}) {
         reason: null,
       };
     } catch {
+      // Graceful degradation: blocklist already passed, don't break chat when LLM is down
       return {
         allowed: true,
         layer: 'blocklist_fallback',
@@ -178,45 +234,45 @@ export async function moderateChatMessage(text, options = {}) {
       };
     }
   }
+}
 
-  const llmConfig = resolveLlmConfig(options.llmConfig);
-  if (!llmConfig) {
-    return {
-      allowed: true,
-      layer: 'blocklist_only',
-      reason: null,
-    };
+/**
+ * Chain-of-responsibility moderator combining local blocklist and LLM classifier.
+ */
+export class CompositeModerator {
+  #layers;
+
+  constructor(layers) {
+    this.#layers = layers;
   }
 
-  try {
-    const raw = await callLlmText({
-      systemPrompt: MODERATION_SYSTEM_PROMPT,
-      userPrompt: buildModerationUserPrompt(text),
-      timeoutMs,
-      temperature: 0,
-      maxTokens: 100,
-      jsonMode: true,
-      config: llmConfig,
-    });
-    const verdict = parseModerationResponse(raw);
-    if (verdict.flagged) {
-      return {
-        allowed: false,
-        layer: 'llm',
-        reason: verdict.reason,
-      };
+  async moderate(text) {
+    let lastResult = { allowed: true, layer: 'blocklist_only', reason: null };
+    for (const layer of this.#layers) {
+      lastResult = await layer.check(text);
+      if (!lastResult.allowed) {
+        return lastResult;
+      }
     }
-    return {
-      allowed: true,
-      layer: 'llm',
-      reason: null,
-    };
-  } catch {
-    // Graceful degradation: blocklist already passed, don't break chat when LLM is down
-    return {
-      allowed: true,
-      layer: 'blocklist_fallback',
-      reason: null,
-    };
+    return lastResult;
   }
+}
+
+const defaultBlocklistModerator = new BlocklistModerator();
+
+export function checkLocalBlocklist(text) {
+  return defaultBlocklistModerator.check(text);
+}
+
+/**
+ * Two-layer moderation:
+ * 1) Fast deterministic local blocklist (English + Hinglish)
+ * 2) LLM classifier with short timeout treating chat text strictly as untrusted data
+ */
+export async function moderateChatMessage(text, options = {}) {
+  const pipeline = new CompositeModerator([
+    defaultBlocklistModerator,
+    new LlmModerator(options),
+  ]);
+  return pipeline.moderate(text);
 }

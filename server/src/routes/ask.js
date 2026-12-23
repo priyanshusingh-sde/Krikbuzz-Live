@@ -88,51 +88,65 @@ export function createAskRouter(options = {}) {
 
       const { audioBase64, mimeType } = parsed.data;
       const cleanMime = mimeType.split(';')[0].trim();
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 10_000);
+      timer.unref?.();
 
-      if (config.provider === 'gemini') {
-        const url = `${config.baseUrl}/models/${encodeURIComponent(config.model)}:generateContent?key=${encodeURIComponent(config.apiKey)}`;
-        const response = await fetch(url, {
+      try {
+        if (config.provider === 'gemini') {
+          const url = `${config.baseUrl}/models/${encodeURIComponent(config.model)}:generateContent?key=${encodeURIComponent(config.apiKey)}`;
+          const response = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal: controller.signal,
+            body: JSON.stringify({
+              contents: [
+                {
+                  role: 'user',
+                  parts: [
+                    { text: 'Transcribe this short cricket question exactly. Return only the spoken text, nothing else.' },
+                    { inlineData: { mimeType: cleanMime, data: audioBase64 } },
+                  ],
+                },
+              ],
+              generationConfig: { temperature: 0, maxOutputTokens: 100 },
+            }),
+          });
+          if (!response.ok) {
+            return next(new AppError(502, `Audio transcription failed (${response.status})`));
+          }
+          const data = await response.json();
+          const transcript = (data?.candidates?.[0]?.content?.parts?.[0]?.text || '').trim();
+          return res.status(200).json({ transcript });
+        }
+
+        // Groq Whisper transcription
+        const buffer = Buffer.from(audioBase64, 'base64');
+        const form = new FormData();
+        const ext = cleanMime.includes('mp4') ? 'mp4' : cleanMime.includes('ogg') ? 'ogg' : 'webm';
+        form.append('file', new Blob([buffer], { type: cleanMime }), `question.${ext}`);
+        form.append('model', 'whisper-large-v3-turbo');
+        form.append('language', 'en');
+
+        const response = await fetch(`${config.baseUrl}/audio/transcriptions`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [
-              {
-                role: 'user',
-                parts: [
-                  { text: 'Transcribe this short cricket question exactly. Return only the spoken text, nothing else.' },
-                  { inlineData: { mimeType: cleanMime, data: audioBase64 } },
-                ],
-              },
-            ],
-            generationConfig: { temperature: 0, maxOutputTokens: 100 },
-          }),
+          headers: { Authorization: `Bearer ${config.apiKey}` },
+          signal: controller.signal,
+          body: form,
         });
         if (!response.ok) {
-          return next(new AppError(502, `Audio transcription failed (${response.status})`));
+          return next(new AppError(502, `Whisper transcription failed (${response.status})`));
         }
         const data = await response.json();
-        const transcript = (data?.candidates?.[0]?.content?.parts?.[0]?.text || '').trim();
-        return res.status(200).json({ transcript });
+        return res.status(200).json({ transcript: String(data?.text || '').trim() });
+      } catch (fetchErr) {
+        if (fetchErr?.name === 'AbortError') {
+          return next(new AppError(504, 'Audio transcription timed out. Please try again.'));
+        }
+        throw fetchErr;
+      } finally {
+        clearTimeout(timer);
       }
-
-      // Groq Whisper transcription
-      const buffer = Buffer.from(audioBase64, 'base64');
-      const form = new FormData();
-      const ext = cleanMime.includes('mp4') ? 'mp4' : cleanMime.includes('ogg') ? 'ogg' : 'webm';
-      form.append('file', new Blob([buffer], { type: cleanMime }), `question.${ext}`);
-      form.append('model', 'whisper-large-v3-turbo');
-      form.append('language', 'en');
-
-      const response = await fetch(`${config.baseUrl}/audio/transcriptions`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${config.apiKey}` },
-        body: form,
-      });
-      if (!response.ok) {
-        return next(new AppError(502, `Whisper transcription failed (${response.status})`));
-      }
-      const data = await response.json();
-      return res.status(200).json({ transcript: String(data?.text || '').trim() });
     } catch (err) {
       return next(err);
     }

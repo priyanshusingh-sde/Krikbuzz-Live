@@ -1,20 +1,38 @@
 import * as webpush from 'web-push';
 import { env } from '../config/env.js';
 import { PushSubscription } from '../models/PushSubscription.js';
+import { BaseNotificationService } from './BaseNotificationService.js';
 
-export function createPushService(options = {}) {
-  const publicKey = (options.publicKey ?? env.VAPID_PUBLIC_KEY ?? '').trim();
-  const privateKey = (options.privateKey ?? env.VAPID_PRIVATE_KEY ?? '').trim();
-  const subject = (options.subject ?? env.VAPID_SUBJECT ?? 'mailto:admin@krikbuzz.live').trim();
-  const sender = options.webpush ?? webpush;
+export class PushNotificationService extends BaseNotificationService {
+  #publicKey;
+  #sender;
+  #enabled;
 
-  const enabled = Boolean(publicKey && privateKey);
-  if (enabled && typeof sender.setVapidDetails === 'function') {
-    sender.setVapidDetails(subject, publicKey, privateKey);
+  constructor(options = {}) {
+    super();
+    const publicKey = (options.publicKey ?? env.VAPID_PUBLIC_KEY ?? '').trim();
+    const privateKey = (options.privateKey ?? env.VAPID_PRIVATE_KEY ?? '').trim();
+    const subject = (options.subject ?? env.VAPID_SUBJECT ?? 'mailto:admin@krikbuzz.live').trim();
+
+    this.#sender = options.webpush ?? webpush;
+    this.#enabled = Boolean(publicKey && privateKey);
+    this.#publicKey = this.#enabled ? publicKey : null;
+
+    if (this.#enabled && typeof this.#sender.setVapidDetails === 'function') {
+      this.#sender.setVapidDetails(subject, publicKey, privateKey);
+    }
   }
 
-  const sendWicketPush = async ({ matchId, ball, scorecard }) => {
-    if (!enabled || !ball?.wicket) {
+  get enabled() {
+    return this.#enabled;
+  }
+
+  get publicKey() {
+    return this.#publicKey;
+  }
+
+  async sendWicketPush({ matchId, ball, scorecard }) {
+    if (!this.#enabled || !ball?.wicket) {
       return { sent: 0, removed: 0, skipped: true };
     }
 
@@ -23,15 +41,10 @@ export function createPushService(options = {}) {
       return { sent: 0, removed: 0, skipped: false };
     }
 
-    const batterOut = ball.wicket.batterOut || ball.batter || 'Batter';
-    const kind = ball.wicket.kind || 'out';
-    const scorePart = scorecard
-      ? `${scorecard.runs}/${scorecard.wickets} (${scorecard.overs})`
-      : '';
-
+    const details = this.formatWicketDetails({ matchId, ball, scorecard });
     const payload = JSON.stringify({
-      title: `WICKET! ${batterOut} (${kind})`,
-      body: `${ball.bowler} strikes! ${scorePart}`.trim(),
+      title: details.title,
+      body: details.body,
       matchId,
       seq: ball.seq,
       url: '/',
@@ -43,7 +56,7 @@ export function createPushService(options = {}) {
     await Promise.allSettled(
       subscriptions.map(async (sub) => {
         try {
-          await sender.sendNotification(
+          await this.#sender.sendNotification(
             {
               endpoint: sub.endpoint,
               keys: sub.keys,
@@ -62,11 +75,13 @@ export function createPushService(options = {}) {
     );
 
     return { sent, removed, skipped: false };
-  };
+  }
 
-  return {
-    enabled,
-    publicKey: enabled ? publicKey : null,
-    sendWicketPush,
-  };
+  notifyWicket(payload) {
+    return this.sendWicketPush(payload);
+  }
+}
+
+export function createPushService(options = {}) {
+  return new PushNotificationService(options);
 }

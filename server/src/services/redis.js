@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import Redis from 'ioredis';
+import { BaseSlidingWindowLimiter } from './chatRateLimit.js';
 
 export const REDIS_EVENTS_CHANNEL = 'krikbuzz:events';
 export const DEFAULT_SIM_LOCK_KEY = 'krikbuzz:simulator:leader:demo';
@@ -54,279 +55,300 @@ export function createInstanceId(preferred = '') {
  * Publishes { origin, matchId, event } and invokes onRemoteEvent ONLY for messages
  * originating from other instances (suppresses self-echo).
  */
-export function createRedisClusterBridge(options = {}) {
-  const redisUrl = (options.redisUrl ?? '').trim();
-  const instanceId = createInstanceId(options.instanceId);
-  const channel = options.channel ?? REDIS_EVENTS_CHANNEL;
-  const onRemoteEvent = options.onRemoteEvent ?? null;
+export class RedisClusterBridge {
+  #channel;
+  #onRemoteEvent;
+  #handleIncoming;
 
-  if (!redisUrl && !options.pubClient && !options.subClient) {
-    return {
-      enabled: false,
-      instanceId,
-      cmdClient: null,
-      async publishEvent() {
-        return false;
-      },
-      async connect() {
-        return false;
-      },
-      async close() {},
+  constructor(options = {}) {
+    const redisUrl = (options.redisUrl ?? '').trim();
+    this.instanceId = createInstanceId(options.instanceId);
+    this.#channel = options.channel ?? REDIS_EVENTS_CHANNEL;
+    this.#onRemoteEvent = options.onRemoteEvent ?? null;
+
+    if (!redisUrl && !options.pubClient && !options.subClient) {
+      this.enabled = false;
+      this.cmdClient = null;
+      this.pubClient = null;
+      this.subClient = null;
+      this.#handleIncoming = null;
+      return;
+    }
+
+    const createClient = (role) => {
+      const client = new Redis(redisUrl, {
+        lazyConnect: true,
+        maxRetriesPerRequest: 2,
+        enableReadyCheck: true,
+      });
+      client.on('error', (err) => {
+        console.error(`[redis:${role}] error:`, err.message);
+      });
+      return client;
+    };
+
+    this.enabled = true;
+    this.cmdClient = options.cmdClient ?? createClient('cmd');
+    this.pubClient = options.pubClient ?? createClient('pub');
+    this.subClient = options.subClient ?? createClient('sub');
+
+    this.#handleIncoming = (incomingChannel, rawMessage) => {
+      if (incomingChannel !== this.#channel || !this.#onRemoteEvent) return;
+      let envelope;
+      try {
+        envelope = JSON.parse(rawMessage);
+      } catch {
+        return;
+      }
+      if (!envelope || envelope.origin === this.instanceId) {
+        return;
+      }
+      this.#onRemoteEvent(envelope.matchId, envelope.event);
     };
   }
 
-  const createClient = (role) => {
-    const client = new Redis(redisUrl, {
-      lazyConnect: true,
-      maxRetriesPerRequest: 2,
-      enableReadyCheck: true,
+  async connect() {
+    if (!this.enabled) return false;
+    const clients = [this.cmdClient, this.pubClient, this.subClient];
+    await Promise.all(
+      clients.map(async (c) => {
+        if (typeof c.connect === 'function' && c.status === 'wait') {
+          await c.connect();
+        }
+      })
+    );
+    this.subClient.on('message', this.#handleIncoming);
+    await this.subClient.subscribe(this.#channel);
+    return true;
+  }
+
+  async publishEvent(matchId, event) {
+    if (!this.enabled) return false;
+    const payload = JSON.stringify({
+      origin: this.instanceId,
+      matchId,
+      event,
     });
-    client.on('error', (err) => {
-      console.error(`[redis:${role}] error:`, err.message);
-    });
-    return client;
-  };
+    await this.pubClient.publish(this.#channel, payload);
+    return true;
+  }
 
-  const cmdClient = options.cmdClient ?? createClient('cmd');
-  const pubClient = options.pubClient ?? createClient('pub');
-  const subClient = options.subClient ?? createClient('sub');
-
-  const handleIncoming = (incomingChannel, rawMessage) => {
-    if (incomingChannel !== channel || !onRemoteEvent) return;
-    let envelope;
-    try {
-      envelope = JSON.parse(rawMessage);
-    } catch {
-      return;
-    }
-    if (!envelope || envelope.origin === instanceId) {
-      return;
-    }
-    onRemoteEvent(envelope.matchId, envelope.event);
-  };
-
-  return {
-    enabled: true,
-    instanceId,
-    cmdClient,
-    pubClient,
-    subClient,
-
-    async connect() {
-      const clients = [cmdClient, pubClient, subClient];
-      await Promise.all(
-        clients.map(async (c) => {
-          if (typeof c.connect === 'function' && c.status === 'wait') {
-            await c.connect();
-          }
-        })
-      );
-      subClient.on('message', handleIncoming);
-      await subClient.subscribe(channel);
-      return true;
-    },
-
-    async publishEvent(matchId, event) {
-      const payload = JSON.stringify({
-        origin: instanceId,
-        matchId,
-        event,
-      });
-      await pubClient.publish(channel, payload);
-      return true;
-    },
-
-    async close() {
-      subClient.off?.('message', handleIncoming);
-      await Promise.allSettled([
-        subClient.unsubscribe?.(channel),
-        subClient.quit?.(),
-        pubClient.quit?.(),
-        cmdClient.quit?.(),
-      ]);
-    },
-  };
+  async close() {
+    if (!this.enabled) return;
+    this.subClient.off?.('message', this.#handleIncoming);
+    await Promise.allSettled([
+      this.subClient.unsubscribe?.(this.#channel),
+      this.subClient.quit?.(),
+      this.pubClient.quit?.(),
+      this.cmdClient.quit?.(),
+    ]);
+  }
 }
 
 /**
  * Distributed leader lock so only ONE server instance runs the demo ball simulator.
  * Periodically renews the lease while held and fails over automatically if leader dies.
  */
-export function createSimulatorLeaderLock(options = {}) {
-  const redisClient = options.redisClient ?? null;
-  const lockKey = options.lockKey ?? DEFAULT_SIM_LOCK_KEY;
-  const instanceId = createInstanceId(options.instanceId);
-  const ttlMs = options.ttlMs ?? 10_000;
-  const renewMs = options.renewMs ?? Math.floor(ttlMs / 3);
-  const onAcquire = options.onAcquire ?? null;
-  const onLose = options.onLose ?? null;
+export class SimulatorLeaderLock {
+  #redisClient;
+  #lockKey;
+  #instanceId;
+  #ttlMs;
+  #renewMs;
+  #onAcquire;
+  #onLose;
+  #holding = false;
+  #timer = null;
 
-  if (!redisClient) {
-    // Single-instance mode (no Redis): always leader
-    return {
-      isLeader: () => true,
-      async tryAcquire() {
-        return true;
-      },
-      async renew() {
-        return true;
-      },
-      async release() {},
-      start() {
-        onAcquire?.();
-      },
-      async stop() {},
-    };
+  constructor(options = {}) {
+    this.#redisClient = options.redisClient ?? null;
+    this.#lockKey = options.lockKey ?? DEFAULT_SIM_LOCK_KEY;
+    this.#instanceId = createInstanceId(options.instanceId);
+    this.#ttlMs = options.ttlMs ?? 10_000;
+    this.#renewMs = options.renewMs ?? Math.floor(this.#ttlMs / 3);
+    this.#onAcquire = options.onAcquire ?? null;
+    this.#onLose = options.onLose ?? null;
   }
 
-  let holding = false;
-  let timer = null;
+  isLeader() {
+    return this.#redisClient ? this.#holding : true;
+  }
 
-  const tryAcquire = async () => {
-    const res = await redisClient.set(lockKey, instanceId, 'PX', ttlMs, 'NX');
+  async tryAcquire() {
+    if (!this.#redisClient) return true;
+    const res = await this.#redisClient.set(this.#lockKey, this.#instanceId, 'PX', this.#ttlMs, 'NX');
     const acquired = res === 'OK';
-    if (acquired && !holding) {
-      holding = true;
-      onAcquire?.();
+    if (acquired && !this.#holding) {
+      this.#holding = true;
+      this.#onAcquire?.();
     }
-    return holding;
-  };
+    return this.#holding;
+  }
 
-  const renew = async () => {
-    if (!holding) {
-      return tryAcquire();
+  async renew() {
+    if (!this.#redisClient) return true;
+    if (!this.#holding) {
+      return this.tryAcquire();
     }
-    const res = await redisClient.eval(RENEW_LOCK_LUA, 1, lockKey, instanceId, String(ttlMs));
+    const res = await this.#redisClient.eval(
+      RENEW_LOCK_LUA,
+      1,
+      this.#lockKey,
+      this.#instanceId,
+      String(this.#ttlMs)
+    );
     const stillHolding = Number(res) === 1;
-    if (!stillHolding && holding) {
-      holding = false;
-      onLose?.();
+    if (!stillHolding && this.#holding) {
+      this.#holding = false;
+      this.#onLose?.();
     }
     return stillHolding;
-  };
+  }
 
-  const release = async () => {
-    if (!holding) return;
-    holding = false;
+  async release() {
+    if (!this.#redisClient || !this.#holding) return;
+    this.#holding = false;
     try {
-      await redisClient.eval(RELEASE_LOCK_LUA, 1, lockKey, instanceId);
+      await this.#redisClient.eval(RELEASE_LOCK_LUA, 1, this.#lockKey, this.#instanceId);
     } catch {
       // Lock will expire via TTL if Redis disconnects during shutdown
     }
-    onLose?.();
-  };
+    this.#onLose?.();
+  }
 
-  const start = () => {
-    if (timer) return;
-    timer = setInterval(() => {
-      renew().catch((err) => {
+  start() {
+    if (!this.#redisClient) {
+      this.#onAcquire?.();
+      return;
+    }
+    if (this.#timer) return;
+    this.#timer = setInterval(() => {
+      this.renew().catch((err) => {
         console.error('[redis:lock] renew error:', err.message);
       });
-    }, renewMs);
-    timer.unref?.();
-  };
+    }, this.#renewMs);
+    this.#timer.unref?.();
+  }
 
-  const stop = async () => {
-    if (timer) {
-      clearInterval(timer);
-      timer = null;
+  async stop() {
+    if (this.#timer) {
+      clearInterval(this.#timer);
+      this.#timer = null;
     }
-    await release();
-  };
-
-  return {
-    isLeader: () => holding,
-    tryAcquire,
-    renew,
-    release,
-    start,
-    stop,
-  };
+    await this.release();
+  }
 }
 
 /**
  * Redis-backed sliding-window rate limiter (e.g., 5 chat messages per 10 seconds)
  * with graceful fallback to an in-memory limiter if Redis errors.
  */
-export function createRedisSlidingWindowLimiter(options = {}) {
-  const redisClient = options.redisClient;
-  const prefix = options.prefix ?? 'krikbuzz:rl:chat';
-  const max = options.max ?? 5;
-  const windowMs = options.windowMs ?? 10_000;
-  const now = options.now ?? (() => Date.now());
-  const fallback = options.fallback ?? null;
+export class RedisSlidingWindowLimiter extends BaseSlidingWindowLimiter {
+  #redisClient;
+  #prefix;
+  #fallback;
 
-  return {
-    async consume(userId) {
-      const current = now();
-      const key = `${prefix}:${userId}`;
-      const member = `${current}-${crypto.randomBytes(3).toString('hex')}`;
+  constructor(options = {}) {
+    super({
+      max: options.max ?? 5,
+      windowMs: options.windowMs ?? 10_000,
+      now: options.now,
+    });
+    this.#redisClient = options.redisClient;
+    this.#prefix = options.prefix ?? 'krikbuzz:rl:chat';
+    this.#fallback = options.fallback ?? null;
+  }
 
-      try {
-        const [allowed, remaining, retryAfterMs] = await redisClient.eval(
-          SLIDING_WINDOW_LUA,
-          1,
-          key,
-          String(current),
-          String(windowMs),
-          String(max),
-          member
-        );
+  async consume(userId) {
+    const current = this.now();
+    const key = `${this.#prefix}:${userId}`;
+    const member = `${current}-${crypto.randomBytes(3).toString('hex')}`;
 
-        return {
-          allowed: Number(allowed) === 1,
-          remaining: Number(remaining),
-          retryAfterMs: Number(retryAfterMs),
-          limit: max,
-          windowMs,
-        };
-      } catch (err) {
-        if (fallback) {
-          console.warn('[redis:ratelimit] falling back to local limiter:', err.message);
-          return fallback.consume(userId);
-        }
-        throw err;
+    try {
+      const [allowed, remaining, retryAfterMs] = await this.#redisClient.eval(
+        SLIDING_WINDOW_LUA,
+        1,
+        key,
+        String(current),
+        String(this.windowMs),
+        String(this.max),
+        member
+      );
+
+      return {
+        allowed: Number(allowed) === 1,
+        remaining: Number(remaining),
+        retryAfterMs: Number(retryAfterMs),
+        limit: this.max,
+        windowMs: this.windowMs,
+      };
+    } catch (err) {
+      if (this.#fallback) {
+        console.warn('[redis:ratelimit] falling back to local limiter:', err.message);
+        return this.#fallback.consume(userId);
       }
-    },
-  };
+      throw err;
+    }
+  }
 }
 
 /**
  * Minimal express-rate-limit Store backed by Redis INCR + PEXPIRE.
  * Lets login and /ask rate limits share counters across server instances.
  */
-export function createRedisRateLimitStore(options = {}) {
-  const redisClient = options.redisClient;
-  const prefix = options.prefix ?? 'krikbuzz:rl:http';
-  let windowMs = options.windowMs ?? 60_000;
+export class RedisRateLimitStore {
+  #redisClient;
+  #windowMs;
 
-  return {
-    prefix,
-    init(cfg) {
-      if (cfg?.windowMs) {
-        windowMs = cfg.windowMs;
-      }
-    },
-    async increment(key) {
-      const redisKey = `${prefix}:${key}`;
-      const totalHits = await redisClient.incr(redisKey);
-      let ttl = await redisClient.pttl(redisKey);
-      if (totalHits === 1 || ttl < 0) {
-        await redisClient.pexpire(redisKey, windowMs);
-        ttl = windowMs;
-      }
-      return {
-        totalHits,
-        resetTime: new Date(Date.now() + ttl),
-      };
-    },
-    async decrement(key) {
-      const redisKey = `${prefix}:${key}`;
-      await redisClient.decr(redisKey);
-    },
-    async resetKey(key) {
-      const redisKey = `${prefix}:${key}`;
-      await redisClient.del(redisKey);
-    },
-  };
+  constructor(options = {}) {
+    this.#redisClient = options.redisClient;
+    this.prefix = options.prefix ?? 'krikbuzz:rl:http';
+    this.#windowMs = options.windowMs ?? 60_000;
+  }
+
+  init(cfg) {
+    if (cfg?.windowMs) {
+      this.#windowMs = cfg.windowMs;
+    }
+  }
+
+  async increment(key) {
+    const redisKey = `${this.prefix}:${key}`;
+    const totalHits = await this.#redisClient.incr(redisKey);
+    let ttl = await this.#redisClient.pttl(redisKey);
+    if (totalHits === 1 || ttl < 0) {
+      await this.#redisClient.pexpire(redisKey, this.#windowMs);
+      ttl = this.#windowMs;
+    }
+    return {
+      totalHits,
+      resetTime: new Date(Date.now() + ttl),
+    };
+  }
+
+  async decrement(key) {
+    const redisKey = `${this.prefix}:${key}`;
+    await this.#redisClient.decr(redisKey);
+  }
+
+  async resetKey(key) {
+    const redisKey = `${this.prefix}:${key}`;
+    await this.#redisClient.del(redisKey);
+  }
+}
+
+export function createRedisClusterBridge(options = {}) {
+  return new RedisClusterBridge(options);
+}
+
+export function createSimulatorLeaderLock(options = {}) {
+  return new SimulatorLeaderLock(options);
+}
+
+export function createRedisSlidingWindowLimiter(options = {}) {
+  return new RedisSlidingWindowLimiter(options);
+}
+
+export function createRedisRateLimitStore(options = {}) {
+  return new RedisRateLimitStore(options);
 }

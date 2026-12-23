@@ -1,5 +1,6 @@
 import { AnimatePresence, MotionConfig } from 'framer-motion';
 import { BrowserRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { ErrorBoundary } from './components/ErrorBoundary.jsx';
 import { Layout } from './components/Layout.jsx';
 import { AuthProvider } from './context/AuthContext.jsx';
 import { ThemeProvider } from './context/ThemeContext.jsx';
@@ -28,17 +29,19 @@ function AnimatedRoutes() {
 
 export function App() {
   return (
-    <MotionConfig reducedMotion="user">
-      <ThemeProvider>
-        <AuthProvider>
-          <SmoothScrollProvider>
-            <BrowserRouter>
-              <AnimatedRoutes />
-            </BrowserRouter>
-          </SmoothScrollProvider>
-        </AuthProvider>
-      </ThemeProvider>
-    </MotionConfig>
+    <ErrorBoundary>
+      <MotionConfig reducedMotion="user">
+        <ThemeProvider>
+          <AuthProvider>
+            <SmoothScrollProvider>
+              <BrowserRouter>
+                <AnimatedRoutes />
+              </BrowserRouter>
+            </SmoothScrollProvider>
+          </AuthProvider>
+        </ThemeProvider>
+      </MotionConfig>
+    </ErrorBoundary>
   );
 }
 

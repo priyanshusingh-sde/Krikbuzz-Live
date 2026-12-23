@@ -17,6 +17,17 @@ export default defineConfig({
       },
     },
   },
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          'vendor-react': ['react', 'react-dom', 'react-router-dom'],
+          'vendor-motion': ['framer-motion', 'lenis'],
+          'vendor-gsap': ['gsap'],
+        },
+      },
+    },
+  },
   test: {
     environment: 'jsdom',
     globals: true,

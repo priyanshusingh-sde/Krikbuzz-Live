@@ -27,51 +27,71 @@ export function buildBallMessage({ matchId, ball, scorecard = null, emittedAt = 
   };
 }
 
-export function createWebSocketHub(server, options = {}) {
-  const path = options.path ?? '/ws';
-  const heartbeatMs = options.heartbeatMs ?? DEFAULT_HEARTBEAT_MS;
-  const maxBufferedBytes = options.maxBufferedBytes ?? DEFAULT_MAX_BUFFERED_BYTES;
-  const loadMissedBalls =
-    options.loadMissedBalls ??
-    (async (matchId, since) => {
-      const docs = await Ball.find({
-        matchId,
-        seq: { $gt: since },
-      }).sort({ seq: 1 });
-      return docs.map(toPlainBall);
+/**
+ * Native WebSocket hub managing per-match rooms, gap-free MongoDB replay,
+ * single-serialization fan-out, slow-client backpressure, and ping/pong heartbeats.
+ */
+export class WebSocketHub {
+  #rooms = new Map();
+  #maxBufferedBytes;
+  #loadMissedBalls;
+  #loadLatestScorecard;
+  #loadLatestSeq;
+  #heartbeatTimer;
+
+  constructor(server, options = {}) {
+    const path = options.path ?? '/ws';
+    const heartbeatMs = options.heartbeatMs ?? DEFAULT_HEARTBEAT_MS;
+
+    this.#maxBufferedBytes = options.maxBufferedBytes ?? DEFAULT_MAX_BUFFERED_BYTES;
+    this.#loadMissedBalls =
+      options.loadMissedBalls ??
+      (async (matchId, since) => {
+        const docs = await Ball.find({
+          matchId,
+          seq: { $gt: since },
+        }).sort({ seq: 1 });
+        return docs.map(toPlainBall);
+      });
+    this.#loadLatestScorecard = options.loadLatestScorecard ?? null;
+    this.#loadLatestSeq = options.loadLatestSeq ?? null;
+
+    this.wss = new WebSocketServer({ server, path });
+    this.wss.on('connection', (ws, req) => {
+      this.#handleConnection(ws, req).catch(() => {
+        ws.terminate();
+      });
     });
-  const loadLatestScorecard = options.loadLatestScorecard ?? null;
-  const loadLatestSeq = options.loadLatestSeq ?? null;
 
-  // Map<matchId, Set<ClientEntry>>
-  const rooms = new Map();
-  const wss = new WebSocketServer({ server, path });
+    this.#heartbeatTimer = setInterval(() => this.#runHeartbeat(), heartbeatMs);
+    this.#heartbeatTimer.unref?.();
+  }
 
-  const getRoom = (matchId) => {
-    if (!rooms.has(matchId)) {
-      rooms.set(matchId, new Set());
+  #getRoom(matchId) {
+    if (!this.#rooms.has(matchId)) {
+      this.#rooms.set(matchId, new Set());
     }
-    return rooms.get(matchId);
-  };
+    return this.#rooms.get(matchId);
+  }
 
-  const removeClient = (entry) => {
-    const room = rooms.get(entry.matchId);
+  #removeClient(entry) {
+    const room = this.#rooms.get(entry.matchId);
     if (room) {
       room.delete(entry);
       if (room.size === 0) {
-        rooms.delete(entry.matchId);
+        this.#rooms.delete(entry.matchId);
       }
     }
-  };
+  }
 
-  const sendRaw = (entry, raw) => {
+  #sendRaw(entry, raw) {
     const { ws } = entry;
     if (ws.readyState !== WebSocket.OPEN) {
       return false;
     }
-    if (ws.bufferedAmount > maxBufferedBytes) {
+    if (ws.bufferedAmount > this.#maxBufferedBytes) {
       ws.terminate();
-      removeClient(entry);
+      this.#removeClient(entry);
       return false;
     }
     try {
@@ -79,67 +99,46 @@ export function createWebSocketHub(server, options = {}) {
       return true;
     } catch {
       ws.terminate();
-      removeClient(entry);
+      this.#removeClient(entry);
       return false;
     }
-  };
+  }
 
-  const broadcastRaw = (matchId, raw) => {
-    const room = rooms.get(matchId);
+  #broadcastRaw(matchId, raw) {
+    const room = this.#rooms.get(matchId);
     if (!room || room.size === 0) return 0;
 
     let sentCount = 0;
     for (const entry of [...room]) {
-      if (sendRaw(entry, raw)) {
+      if (this.#sendRaw(entry, raw)) {
         sentCount += 1;
       }
     }
     return sentCount;
-  };
+  }
 
-  const broadcastBall = ({ matchId, ball, scorecard = null, emittedAt = Date.now() }) => {
-    const message = buildBallMessage({ matchId, ball, scorecard, emittedAt });
-    const targetMatchId = message.matchId;
-    const room = rooms.get(targetMatchId);
-    if (!room || room.size === 0) return 0;
-
-    // Serialize ONCE for all connected clients in this match room
-    const raw = JSON.stringify(message);
-    let sentCount = 0;
-
-    for (const entry of [...room]) {
-      if (entry.ws.readyState !== WebSocket.OPEN) {
-        removeClient(entry);
-        continue;
-      }
-
-      if (entry.replaying) {
-        // Buffer live balls until MongoDB replay finishes to guarantee zero gaps/duplicates
-        entry.buffer.push({ seq: message.seq, raw });
-        continue;
-      }
-
-      if (message.seq <= entry.lastSentSeq) {
-        continue;
-      }
-
-      if (sendRaw(entry, raw)) {
-        entry.lastSentSeq = message.seq;
-        sentCount += 1;
+  #runHeartbeat() {
+    for (const room of this.#rooms.values()) {
+      for (const entry of [...room]) {
+        if (!entry.isAlive || entry.ws.bufferedAmount > this.#maxBufferedBytes) {
+          entry.closed = true;
+          entry.ws.terminate();
+          this.#removeClient(entry);
+          continue;
+        }
+        entry.isAlive = false;
+        try {
+          entry.ws.ping();
+        } catch {
+          entry.closed = true;
+          entry.ws.terminate();
+          this.#removeClient(entry);
+        }
       }
     }
+  }
 
-    return sentCount;
-  };
-
-  const broadcastEvent = (matchId, payload) => {
-    const room = rooms.get(matchId);
-    if (!room || room.size === 0) return 0;
-    const raw = JSON.stringify(payload);
-    return broadcastRaw(matchId, raw);
-  };
-
-  wss.on('connection', async (ws, req) => {
+  async #handleConnection(ws, req) {
     let url;
     try {
       url = new URL(req.url || '/', 'http://localhost');
@@ -167,7 +166,7 @@ export function createWebSocketHub(server, options = {}) {
       closed: false,
     };
 
-    getRoom(matchId).add(entry);
+    this.#getRoom(matchId).add(entry);
 
     ws.on('pong', () => {
       entry.isAlive = true;
@@ -176,29 +175,29 @@ export function createWebSocketHub(server, options = {}) {
     ws.on('close', () => {
       entry.closed = true;
       entry.buffer = [];
-      removeClient(entry);
+      this.#removeClient(entry);
     });
 
     ws.on('error', () => {
       entry.closed = true;
       entry.buffer = [];
-      removeClient(entry);
+      this.#removeClient(entry);
     });
 
     // Step 2: Read missed balls with seq > since from MongoDB
     let missedBalls = [];
     try {
-      missedBalls = await loadMissedBalls(matchId, since);
+      missedBalls = await this.#loadMissedBalls(matchId, since);
     } catch (err) {
       if (!entry.closed && ws.readyState === WebSocket.OPEN) {
         ws.close(1011, `Failed to load missed balls: ${err.message}`);
       }
-      removeClient(entry);
+      this.#removeClient(entry);
       return;
     }
 
     if (entry.closed || ws.readyState !== WebSocket.OPEN) {
-      removeClient(entry);
+      this.#removeClient(entry);
       return;
     }
 
@@ -209,7 +208,7 @@ export function createWebSocketHub(server, options = {}) {
       if (seq <= entry.lastSentSeq) continue;
 
       const raw = JSON.stringify(buildBallMessage({ matchId, ball }));
-      if (!sendRaw(entry, raw)) {
+      if (!this.#sendRaw(entry, raw)) {
         return;
       }
       entry.lastSentSeq = seq;
@@ -218,9 +217,9 @@ export function createWebSocketHub(server, options = {}) {
     // Check actual server DB head while still buffering live balls so a stale `since`
     // (e.g. after a dev in-memory DB restart) resets cleanly before buffer drain.
     let serverLastSeq = null;
-    if (loadLatestSeq) {
+    if (this.#loadLatestSeq) {
       try {
-        const latest = await loadLatestSeq(matchId);
+        const latest = await this.#loadLatestSeq(matchId);
         if (Number.isFinite(Number(latest))) {
           serverLastSeq = Number(latest);
         }
@@ -238,7 +237,7 @@ export function createWebSocketHub(server, options = {}) {
     entry.buffer = [];
     for (const item of pending) {
       if (item.seq <= entry.lastSentSeq) continue;
-      if (!sendRaw(entry, item.raw)) {
+      if (!this.#sendRaw(entry, item.raw)) {
         return;
       }
       entry.lastSentSeq = item.seq;
@@ -248,15 +247,15 @@ export function createWebSocketHub(server, options = {}) {
     entry.replaying = false;
 
     let readyScorecard = null;
-    if (loadLatestScorecard) {
+    if (this.#loadLatestScorecard) {
       try {
-        readyScorecard = await loadLatestScorecard(matchId);
+        readyScorecard = await this.#loadLatestScorecard(matchId);
       } catch {
         readyScorecard = null;
       }
     }
 
-    sendRaw(
+    this.#sendRaw(
       entry,
       JSON.stringify({
         type: 'ready',
@@ -266,59 +265,75 @@ export function createWebSocketHub(server, options = {}) {
         ...(readyScorecard ? { scorecard: readyScorecard } : {}),
       })
     );
-  });
+  }
 
-  // Heartbeat loop to drop dead or unresponsive sockets
-  const heartbeatTimer = setInterval(() => {
-    for (const room of rooms.values()) {
-      for (const entry of [...room]) {
-        if (!entry.isAlive || entry.ws.bufferedAmount > maxBufferedBytes) {
-          entry.closed = true;
-          entry.ws.terminate();
-          removeClient(entry);
-          continue;
-        }
-        entry.isAlive = false;
-        try {
-          entry.ws.ping();
-        } catch {
-          entry.closed = true;
-          entry.ws.terminate();
-          removeClient(entry);
-        }
+  broadcastBall({ matchId, ball, scorecard = null, emittedAt = Date.now() }) {
+    const message = buildBallMessage({ matchId, ball, scorecard, emittedAt });
+    const targetMatchId = message.matchId;
+    const room = this.#rooms.get(targetMatchId);
+    if (!room || room.size === 0) return 0;
+
+    // Serialize ONCE for all connected clients in this match room
+    const raw = JSON.stringify(message);
+    let sentCount = 0;
+
+    for (const entry of [...room]) {
+      if (entry.ws.readyState !== WebSocket.OPEN) {
+        this.#removeClient(entry);
+        continue;
+      }
+
+      if (entry.replaying) {
+        // Buffer live balls until MongoDB replay finishes to guarantee zero gaps/duplicates
+        entry.buffer.push({ seq: message.seq, raw });
+        continue;
+      }
+
+      if (message.seq <= entry.lastSentSeq) {
+        continue;
+      }
+
+      if (this.#sendRaw(entry, raw)) {
+        entry.lastSentSeq = message.seq;
+        sentCount += 1;
       }
     }
-  }, heartbeatMs);
-  heartbeatTimer.unref?.();
 
-  const close = () =>
-    new Promise((resolve) => {
-      clearInterval(heartbeatTimer);
-      for (const room of rooms.values()) {
+    return sentCount;
+  }
+
+  broadcastEvent(matchId, payload) {
+    const room = this.#rooms.get(matchId);
+    if (!room || room.size === 0) return 0;
+    const raw = JSON.stringify(payload);
+    return this.#broadcastRaw(matchId, raw);
+  }
+
+  getClientCount(matchId) {
+    if (matchId) {
+      return this.#rooms.get(matchId)?.size ?? 0;
+    }
+    let total = 0;
+    for (const room of this.#rooms.values()) {
+      total += room.size;
+    }
+    return total;
+  }
+
+  close() {
+    return new Promise((resolve) => {
+      clearInterval(this.#heartbeatTimer);
+      for (const room of this.#rooms.values()) {
         for (const entry of [...room]) {
           entry.ws.terminate();
         }
       }
-      rooms.clear();
-      wss.close(() => resolve());
+      this.#rooms.clear();
+      this.wss.close(() => resolve());
     });
+  }
+}
 
-  const getClientCount = (matchId) => {
-    if (matchId) {
-      return rooms.get(matchId)?.size ?? 0;
-    }
-    let total = 0;
-    for (const room of rooms.values()) {
-      total += room.size;
-    }
-    return total;
-  };
-
-  return {
-    wss,
-    broadcastBall,
-    broadcastEvent,
-    getClientCount,
-    close,
-  };
+export function createWebSocketHub(server, options = {}) {
+  return new WebSocketHub(server, options);
 }

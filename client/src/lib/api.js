@@ -1,114 +1,182 @@
-const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
+const DEFAULT_API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
 
-async function requestJson(path, options = {}) {
-  const { token, headers, body, ...rest } = options;
-  const response = await fetch(`${API_BASE}${path}`, {
-    ...rest,
-    headers: {
-      ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...headers,
-    },
-    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-  });
-
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    const err = new Error(data.error || `Request failed with status ${response.status}`);
-    err.status = response.status;
-    err.details = data.details;
-    throw err;
+export class ApiError extends Error {
+  constructor(message, { status = 500, details = undefined } = {}) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.details = details;
   }
-  return data;
+
+  get isUnauthorized() {
+    return this.status === 401;
+  }
 }
 
-export function getHealth(signal) {
-  return requestJson('/api/health', { signal });
+/**
+ * Encapsulated HTTP client for all Krikbuzz Live backend endpoints.
+ * Handles bearer auth headers, structured ApiError mapping, and 401 session expiry events.
+ */
+export class KrikbuzzApiClient {
+  #baseUrl;
+  #onAuthExpired;
+
+  constructor({ baseUrl = DEFAULT_API_BASE, onAuthExpired } = {}) {
+    this.#baseUrl = String(baseUrl || '').replace(/\/$/, '');
+    this.#onAuthExpired =
+      onAuthExpired ??
+      ((message) => {
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('krikbuzz:auth-expired', { detail: message }));
+        }
+      });
+  }
+
+  async request(path, options = {}) {
+    const { token, headers, body, ...rest } = options;
+    const response = await fetch(`${this.#baseUrl}${path}`, {
+      ...rest,
+      headers: {
+        ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...headers,
+      },
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    });
+
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const errorMessage = data.error || `Request failed with status ${response.status}`;
+      if (response.status === 401 && token) {
+        this.#onAuthExpired(errorMessage);
+      }
+      throw new ApiError(errorMessage, {
+        status: response.status,
+        details: data.details,
+      });
+    }
+    return data;
+  }
+
+  getHealth(signal) {
+    return this.request('/api/health', { signal });
+  }
+
+  getMatches(signal) {
+    return this.request('/api/matches', { signal });
+  }
+
+  getBallsSince(matchId, since = 0, signal) {
+    return this.request(`/api/matches/${encodeURIComponent(matchId)}/balls?since=${since}`, {
+      signal,
+    });
+  }
+
+  signup(payload) {
+    return this.request('/api/auth/signup', { method: 'POST', body: payload });
+  }
+
+  login(payload) {
+    return this.request('/api/auth/login', { method: 'POST', body: payload });
+  }
+
+  submitPrediction(matchId, payload, token) {
+    return this.request(`/api/matches/${encodeURIComponent(matchId)}/predictions`, {
+      method: 'POST',
+      body: payload,
+      token,
+    });
+  }
+
+  getLeaderboard(matchId, signal) {
+    return this.request(`/api/matches/${encodeURIComponent(matchId)}/leaderboard`, { signal });
+  }
+
+  getChatHistory(matchId, limit = 50, signal) {
+    return this.request(`/api/matches/${encodeURIComponent(matchId)}/chat?limit=${limit}`, {
+      signal,
+    });
+  }
+
+  sendChatMessage(matchId, text, token) {
+    return this.request(`/api/matches/${encodeURIComponent(matchId)}/chat`, {
+      method: 'POST',
+      body: { text },
+      token,
+    });
+  }
+
+  getAlertStatus(matchId, token, signal) {
+    return this.request(`/api/alerts/status?matchId=${encodeURIComponent(matchId)}`, {
+      token,
+      signal,
+    });
+  }
+
+  toggleEmailAlerts(matchId, token, enabled) {
+    return this.request('/api/alerts/toggle', {
+      method: 'POST',
+      body: { matchId, ...(enabled !== undefined ? { enabled } : {}) },
+      token,
+    });
+  }
+
+  askMatch(matchId, question) {
+    return this.request(`/api/matches/${encodeURIComponent(matchId)}/ask`, {
+      method: 'POST',
+      body: { question },
+    });
+  }
+
+  transcribeAudio(matchId, payload) {
+    return this.request(`/api/matches/${encodeURIComponent(matchId)}/transcribe`, {
+      method: 'POST',
+      body: payload,
+    });
+  }
+
+  getPushPublicKey() {
+    return this.request('/api/push/public-key');
+  }
+
+  subscribePush(matchId, subscription) {
+    return this.request('/api/push/subscribe', {
+      method: 'POST',
+      body: { matchId, subscription },
+    });
+  }
+
+  unsubscribePush(endpoint) {
+    return this.request('/api/push/subscribe', {
+      method: 'DELETE',
+      body: { endpoint },
+    });
+  }
 }
 
-export function getMatches(signal) {
-  return requestJson('/api/matches', { signal });
-}
+export const apiClient = new KrikbuzzApiClient();
 
-export function getBallsSince(matchId, since = 0, signal) {
-  return requestJson(`/api/matches/${encodeURIComponent(matchId)}/balls?since=${since}`, { signal });
-}
-
-export function signupUser(payload) {
-  return requestJson('/api/auth/signup', { method: 'POST', body: payload });
-}
-
-export function loginUser(payload) {
-  return requestJson('/api/auth/login', { method: 'POST', body: payload });
-}
-
-export function submitPrediction(matchId, payload, token) {
-  return requestJson(`/api/matches/${encodeURIComponent(matchId)}/predictions`, {
-    method: 'POST',
-    body: payload,
-    token,
-  });
-}
-
-export function getLeaderboard(matchId, signal) {
-  return requestJson(`/api/matches/${encodeURIComponent(matchId)}/leaderboard`, { signal });
-}
-
-export function getChatHistory(matchId, limit = 50, signal) {
-  return requestJson(`/api/matches/${encodeURIComponent(matchId)}/chat?limit=${limit}`, { signal });
-}
-
-export function sendChatMessage(matchId, text, token) {
-  return requestJson(`/api/matches/${encodeURIComponent(matchId)}/chat`, {
-    method: 'POST',
-    body: { text },
-    token,
-  });
-}
-
-export function getAlertStatus(matchId, token, signal) {
-  return requestJson(`/api/alerts/status?matchId=${encodeURIComponent(matchId)}`, {
-    token,
-    signal,
-  });
-}
-
-export function toggleEmailAlerts(matchId, token, enabled) {
-  return requestJson('/api/alerts/toggle', {
-    method: 'POST',
-    body: { matchId, ...(enabled !== undefined ? { enabled } : {}) },
-    token,
-  });
-}
-
-export function askMatch(matchId, question) {
-  return requestJson(`/api/matches/${encodeURIComponent(matchId)}/ask`, {
-    method: 'POST',
-    body: { question },
-  });
-}
-
-export function transcribeAudio(matchId, payload) {
-  return requestJson(`/api/matches/${encodeURIComponent(matchId)}/transcribe`, {
-    method: 'POST',
-    body: payload,
-  });
-}
-
-export function getPushPublicKey() {
-  return requestJson('/api/push/public-key');
-}
-
-export function subscribePush(matchId, subscription) {
-  return requestJson('/api/push/subscribe', {
-    method: 'POST',
-    body: { matchId, subscription },
-  });
-}
-
-export function unsubscribePush(endpoint) {
-  return requestJson('/api/push/subscribe', {
-    method: 'DELETE',
-    body: { endpoint },
-  });
-}
+// Backward-compatible named exports delegating to the singleton client
+export const getHealth = (signal) => apiClient.getHealth(signal);
+export const getMatches = (signal) => apiClient.getMatches(signal);
+export const getBallsSince = (matchId, since = 0, signal) =>
+  apiClient.getBallsSince(matchId, since, signal);
+export const signupUser = (payload) => apiClient.signup(payload);
+export const loginUser = (payload) => apiClient.login(payload);
+export const submitPrediction = (matchId, payload, token) =>
+  apiClient.submitPrediction(matchId, payload, token);
+export const getLeaderboard = (matchId, signal) => apiClient.getLeaderboard(matchId, signal);
+export const getChatHistory = (matchId, limit = 50, signal) =>
+  apiClient.getChatHistory(matchId, limit, signal);
+export const sendChatMessage = (matchId, text, token) =>
+  apiClient.sendChatMessage(matchId, text, token);
+export const getAlertStatus = (matchId, token, signal) =>
+  apiClient.getAlertStatus(matchId, token, signal);
+export const toggleEmailAlerts = (matchId, token, enabled) =>
+  apiClient.toggleEmailAlerts(matchId, token, enabled);
+export const askMatch = (matchId, question) => apiClient.askMatch(matchId, question);
+export const transcribeAudio = (matchId, payload) => apiClient.transcribeAudio(matchId, payload);
+export const getPushPublicKey = () => apiClient.getPushPublicKey();
+export const subscribePush = (matchId, subscription) =>
+  apiClient.subscribePush(matchId, subscription);
+export const unsubscribePush = (endpoint) => apiClient.unsubscribePush(endpoint);

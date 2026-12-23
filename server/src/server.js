@@ -255,18 +255,13 @@ async function start() {
   }
 
   try {
-    if (!usingMemoryStore) {
-      const seedResult = await seedAdminIfConfigured();
-      if (seedResult.status === 'skipped') {
+    const seedResult = await seedAdminIfConfigured();
+    if (seedResult.status === 'skipped') {
+      if (!usingMemoryStore) {
         console.log(`[seed] Admin seed skipped: ${seedResult.reason}`);
-      } else {
-        console.log(`[seed] Admin account ${seedResult.status}: ${seedResult.email}`);
       }
     } else {
-      const seedResult = await seedAdminIfConfigured();
-      if (seedResult.status !== 'skipped') {
-        console.log(`[seed] Admin account ${seedResult.status}: ${seedResult.email}`);
-      }
+      console.log(`[seed] Admin account ${seedResult.status}: ${seedResult.email}`);
     }
 
     demoSimulator = new MatchSimulator({
@@ -309,8 +304,18 @@ async function start() {
     console.log(`[ws] WebSocket hub ready at ws://localhost:${env.PORT}/ws`);
   });
 
+  let shuttingDown = false;
   const shutdown = (signal) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
     console.log(`[server] Received ${signal}, shutting down gracefully...`);
+
+    const forceTimer = setTimeout(() => {
+      console.error('[server] Forced shutdown after timeout');
+      process.exit(1);
+    }, 10_000);
+    forceTimer.unref?.();
+
     demoSimulator?.stop();
     Promise.allSettled([
       leaderLock?.stop(),
@@ -319,6 +324,7 @@ async function start() {
     ]).finally(() => {
       server.close(async () => {
         await disconnectDB();
+        clearTimeout(forceTimer);
         process.exit(0);
       });
     });
@@ -326,6 +332,9 @@ async function start() {
 
   process.on('SIGINT', () => shutdown('SIGINT'));
   process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('unhandledRejection', (reason) => {
+    console.error('[server] Unhandled promise rejection:', reason);
+  });
 }
 
 start().catch((err) => {

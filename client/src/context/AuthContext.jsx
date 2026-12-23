@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useMemo, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { loginUser, signupUser } from '../lib/api.js';
 
 const STORAGE_KEY = 'krikbuzz:auth';
@@ -47,6 +47,17 @@ export function AuthProvider({ children }) {
   const logout = useCallback(() => {
     setAuth(null);
     writeStoredAuth(null);
+  }, []);
+
+  // Automatically clear stale tokens (e.g. after a dev in-memory DB restart)
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const handleExpired = () => {
+      setAuth(null);
+      writeStoredAuth(null);
+    };
+    window.addEventListener('krikbuzz:auth-expired', handleExpired);
+    return () => window.removeEventListener('krikbuzz:auth-expired', handleExpired);
   }, []);
 
   const value = useMemo(

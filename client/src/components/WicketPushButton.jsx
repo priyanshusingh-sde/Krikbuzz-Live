@@ -99,7 +99,11 @@ export function WicketPushButton({ matchId = 'demo' }) {
       setStatusMsg(data.message || (data.subscribed ? `Alerts sent to ${user.email}` : 'Alerts off'));
       await tryToggleWebPush(Boolean(data.subscribed));
     } catch (err) {
-      setStatusMsg(err.message || 'Could not update alerts');
+      setStatusMsg(
+        err.status === 401
+          ? 'Session reset after restart — please log in or sign up again.'
+          : err.message || 'Could not update alerts'
+      );
     } finally {
       setBusy(false);
     }
