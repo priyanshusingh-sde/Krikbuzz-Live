@@ -2,6 +2,7 @@ import { AnimatePresence, MotionConfig } from 'framer-motion';
 import { BrowserRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { Layout } from './components/Layout.jsx';
 import { AuthProvider } from './context/AuthContext.jsx';
+import { ThemeProvider } from './context/ThemeContext.jsx';
 import { SmoothScrollProvider } from './lib/lenis.jsx';
 import { AuthPage } from './pages/AuthPage.jsx';
 import { MatchPage } from './pages/MatchPage.jsx';
@@ -28,13 +29,15 @@ function AnimatedRoutes() {
 export function App() {
   return (
     <MotionConfig reducedMotion="user">
-      <AuthProvider>
-        <SmoothScrollProvider>
-          <BrowserRouter>
-            <AnimatedRoutes />
-          </BrowserRouter>
-        </SmoothScrollProvider>
-      </AuthProvider>
+      <ThemeProvider>
+        <AuthProvider>
+          <SmoothScrollProvider>
+            <BrowserRouter>
+              <AnimatedRoutes />
+            </BrowserRouter>
+          </SmoothScrollProvider>
+        </AuthProvider>
+      </ThemeProvider>
     </MotionConfig>
   );
 }

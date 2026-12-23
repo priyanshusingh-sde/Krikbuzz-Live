@@ -92,7 +92,7 @@ export function SkeletonBlock({ className = '' }) {
   return (
     <div
       aria-hidden="true"
-      className={`animate-pulse rounded-lg bg-white/15 ${className}`}
+      className={`animate-pulse rounded-lg bg-charcoal/10 ${className}`}
     />
   );
 }
@@ -101,7 +101,7 @@ export function SkeletonList({ count = 4 }) {
   return (
     <div className="space-y-2.5" aria-busy="true" aria-label="Loading">
       {Array.from({ length: count }).map((_, idx) => (
-        <div key={idx} className="flex items-center gap-3 rounded-xl bg-white/10 p-3">
+        <div key={idx} className="flex items-center gap-3 rounded-2xl bg-canvas p-3">
           <SkeletonBlock className="h-9 w-9 shrink-0" />
           <div className="flex-1 space-y-2">
             <SkeletonBlock className="h-3 w-1/3" />

@@ -25,7 +25,7 @@ export function WicketPushButton({ matchId = 'demo' }) {
 
   if (!supported) {
     return (
-      <span className="text-xs text-white/75">
+      <span className="sr-only">
         Wicket alerts unavailable on this browser
       </span>
     );
@@ -38,7 +38,7 @@ export function WicketPushButton({ matchId = 'demo' }) {
     try {
       const existingReg = await navigator.serviceWorker.getRegistration();
       if (!existingReg) {
-        setStatusMsg('Run production build/preview to enable push alerts');
+        setStatusMsg('Run production build/preview for push alerts');
         return;
       }
       const registration = await navigator.serviceWorker.ready;
@@ -48,19 +48,19 @@ export function WicketPushButton({ matchId = 'demo' }) {
         await unsubscribePush(existing.endpoint);
         await existing.unsubscribe();
         setSubscribed(false);
-        setStatusMsg('Wicket alerts off');
+        setStatusMsg('Alerts off');
         return;
       }
 
       const permission = await Notification.requestPermission();
       if (permission !== 'granted') {
-        setStatusMsg('Notification permission denied');
+        setStatusMsg('Permission denied');
         return;
       }
 
       const keyData = await getPushPublicKey();
       if (!keyData.enabled || !keyData.publicKey) {
-        setStatusMsg('Push keys not configured on server');
+        setStatusMsg('Push keys not set');
         return;
       }
 
@@ -73,9 +73,9 @@ export function WicketPushButton({ matchId = 'demo' }) {
 
       await subscribePush(matchId, sub.toJSON());
       setSubscribed(true);
-      setStatusMsg('Wicket alerts on');
+      setStatusMsg('Alerts on');
     } catch (err) {
-      setStatusMsg(err.message || 'Could not toggle alerts');
+      setStatusMsg(err.message || 'Could not toggle');
     } finally {
       setBusy(false);
     }
@@ -88,16 +88,16 @@ export function WicketPushButton({ matchId = 'demo' }) {
         onClick={handleToggle}
         disabled={busy}
         aria-pressed={subscribed}
-        className={`rounded-lg px-3 py-1.5 text-xs font-bold transition-opacity disabled:opacity-60 ${
+        className={`rounded-full px-3.5 py-2 text-xs font-bold soft-pill-shadow transition-colors disabled:opacity-60 ${
           subscribed
-            ? 'bg-lemon text-charcoal'
-            : 'bg-lavender text-charcoal hover:opacity-90'
+            ? 'bg-charcoal text-lemon'
+            : 'bg-surface text-charcoal hover:bg-lemon'
         }`}
       >
-        {busy ? 'Saving...' : subscribed ? 'Alerts On' : 'Wicket Alerts'}
+        {busy ? 'Saving...' : subscribed ? 'Alerts On' : 'Alerts'}
       </button>
       {statusMsg && (
-        <span className="text-xs text-white/85" role="status" aria-live="polite">
+        <span className="text-[11px] font-semibold text-charcoal/70" role="status" aria-live="polite">
           {statusMsg}
         </span>
       )}

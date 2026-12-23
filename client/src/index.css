@@ -1,24 +1,84 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:where(.dark, .dark *));
+
 @theme {
+  --color-canvas: #F5F5F2;
+  --color-surface: #FFFFFF;
   --color-lemon: #FFF27A;
-  --color-charcoal: #2F3437;
+  --color-yellow-card: #FFE46B;
+  --color-charcoal: #1E2022;
+  --color-charcoal-soft: #2F3437;
   --color-lavender: #B9A6F2;
-  --font-sans: Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --color-forest: #1C4A3A;
+  --color-terracotta: #C85A32;
+  --color-cream: #FAF5E8;
+  --color-sky-soft: #DCEEFF;
+  --color-mint-soft: #DCF6E8;
+  --font-sans: "Ubuntu", Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-brand: "Oi", "Climate Crisis", Georgia, serif;
 }
 
 @layer base {
   html,
   body {
-    background-color: var(--color-lemon);
+    background-color: #EDF2F8;
     color: var(--color-charcoal);
     font-family: var(--font-sans);
     min-height: 100%;
     -webkit-font-smoothing: antialiased;
+    transition: background-color 280ms ease, color 280ms ease;
+  }
+
+  .dark,
+  .dark body {
+    background-color: #060810;
+    color: #F4F5F8;
   }
 
   :focus-visible {
     outline: 3px solid var(--color-lavender);
     outline-offset: 2px;
   }
+}
+
+.font-brand {
+  font-family: var(--font-brand);
+  font-weight: 400;
+}
+
+.wallet-card-shadow {
+  box-shadow:
+    0 10px 30px -12px rgba(30, 32, 34, 0.18),
+    0 2px 6px rgba(30, 32, 34, 0.06);
+}
+
+.dark .wallet-card-shadow {
+  box-shadow:
+    0 14px 36px -12px rgba(0, 0, 0, 0.72),
+    0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+
+.wallet-hero-shadow {
+  box-shadow:
+    0 20px 44px -18px rgba(235, 198, 42, 0.55),
+    0 8px 20px -10px rgba(30, 32, 34, 0.16);
+}
+
+.dark .wallet-hero-shadow {
+  box-shadow:
+    0 22px 50px -16px rgba(255, 228, 107, 0.3),
+    0 0 0 1px rgba(255, 255, 255, 0.1);
+}
+
+.soft-pill-shadow {
+  box-shadow:
+    0 6px 20px -6px rgba(30, 32, 34, 0.14),
+    0 1px 3px rgba(30, 32, 34, 0.06);
+}
+
+.dark .soft-pill-shadow {
+  box-shadow:
+    0 8px 24px -8px rgba(0, 0, 0, 0.75),
+    0 0 0 1px rgba(255, 255, 255, 0.1);
 }

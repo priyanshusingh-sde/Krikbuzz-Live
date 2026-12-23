@@ -1,13 +1,15 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App.jsx';
 
-describe('App routing & Match List', () => {
+describe('App routing, GSAP Space/Snowfall & Cards/Stack toggle', () => {
   afterEach(() => {
+    window.localStorage.clear();
+    document.documentElement.classList.remove('dark');
     vi.restoreAllMocks();
   });
 
-  it('renders brand shell, auth links, and live match list', async () => {
+  it('renders snowfall in light mode, space asteroids in dark mode, and Cards/Stack toggle', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn().mockResolvedValue({
@@ -39,12 +41,30 @@ describe('App routing & Match List', () => {
     render(<App />);
 
     expect(screen.getByText('Krikbuzz Live')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /log in/i })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /sign up/i })).toBeInTheDocument();
+    expect(screen.getByAltText('Krikbuzz Live logo')).toBeInTheDocument();
+    expect(screen.getByTestId('snow-backdrop')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1, name: 'Cards' })).toBeInTheDocument();
+    expect(screen.getByTestId('cards-view')).toBeInTheDocument();
 
     await waitFor(() => {
       expect(screen.getByText('Solar Strikers vs Monsoon Royals')).toBeInTheDocument();
-      expect(screen.getByText('14/1')).toBeInTheDocument();
+      expect(screen.getByLabelText('14/1')).toBeInTheDocument();
     });
+
+    // Click second (windows) icon -> heading AND bottom dock change to "Stack"
+    fireEvent.click(screen.getByRole('button', { name: 'Stack view' }));
+    expect(screen.getByRole('heading', { level: 1, name: 'Stack' })).toBeInTheDocument();
+    expect(screen.getByTestId('dock-mode-label')).toHaveTextContent('Stack');
+    expect(screen.getByTestId('stack-view')).toBeInTheDocument();
+
+    // Click first (folder) icon -> heading AND bottom dock return to "Cards"
+    fireEvent.click(screen.getByRole('button', { name: 'Cards view' }));
+    expect(screen.getByRole('heading', { level: 1, name: 'Cards' })).toBeInTheDocument();
+    expect(screen.getByTestId('dock-mode-label')).toHaveTextContent('Cards');
+
+    // Toggle dark mode -> activates space & asteroids backdrop
+    fireEvent.click(screen.getByRole('button', { name: /switch to dark mode/i }));
+    expect(document.documentElement.classList.contains('dark')).toBe(true);
+    expect(screen.getByTestId('space-backdrop')).toBeInTheDocument();
   });
 });

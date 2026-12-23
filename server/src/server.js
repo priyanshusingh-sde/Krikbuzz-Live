@@ -204,15 +204,40 @@ async function start() {
   const server = http.createServer(app);
   wsHub = createWebSocketHub(server, { path: '/ws' });
 
+  let usingMemoryStore = false;
   try {
     await connectDB(env.MONGODB_URI);
     console.log('[db] Connected to MongoDB');
+  } catch (err) {
+    if (env.NODE_ENV === 'production') {
+      console.error('[db] Failed to connect to MongoDB:', err.message);
+      process.exit(1);
+    }
+    console.warn(`[db] MongoDB unavailable (${err.message}).`);
+    console.warn(
+      '[db] Starting DEV-ONLY in-memory store so the app works immediately (data resets on restart).'
+    );
+    console.warn(
+      '[db] Set MONGODB_URI in server/.env to connect a real MongoDB / Atlas database.'
+    );
+    const { installDevInMemoryStore } = await import('./dev/memoryDb.js');
+    installDevInMemoryStore();
+    usingMemoryStore = true;
+  }
 
-    const seedResult = await seedAdminIfConfigured();
-    if (seedResult.status === 'skipped') {
-      console.log(`[seed] Admin seed skipped: ${seedResult.reason}`);
+  try {
+    if (!usingMemoryStore) {
+      const seedResult = await seedAdminIfConfigured();
+      if (seedResult.status === 'skipped') {
+        console.log(`[seed] Admin seed skipped: ${seedResult.reason}`);
+      } else {
+        console.log(`[seed] Admin account ${seedResult.status}: ${seedResult.email}`);
+      }
     } else {
-      console.log(`[seed] Admin account ${seedResult.status}: ${seedResult.email}`);
+      const seedResult = await seedAdminIfConfigured();
+      if (seedResult.status !== 'skipped') {
+        console.log(`[seed] Admin account ${seedResult.status}: ${seedResult.email}`);
+      }
     }
 
     demoSimulator = new MatchSimulator({
@@ -244,11 +269,10 @@ async function start() {
       leaderLock.start();
     }
   } catch (err) {
-    console.error('[db] Failed to connect to MongoDB:', err.message);
+    console.error('[server] Failed during initialization:', err.message);
     if (env.NODE_ENV === 'production') {
       process.exit(1);
     }
-    console.warn('[db] Continuing without DB connection in development mode.');
   }
 
   server.listen(env.PORT, () => {

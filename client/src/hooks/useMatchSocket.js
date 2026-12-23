@@ -204,6 +204,19 @@ export function useMatchSocket(matchId, options = {}) {
 
           onBallRef.current?.(ballItem, message);
         } else if (message?.type === 'ready') {
+          const serverLastSeq = Number(message.lastSeq);
+          // Self-heal if client holds a stale seq higher than the server (e.g. after dev DB reset)
+          if (Number.isFinite(serverLastSeq) && lastSeqRef.current > serverLastSeq) {
+            lastSeqRef.current = 0;
+            seenSeqsRef.current = new Set();
+            setLastSeq(0);
+            setBalls([]);
+            if (persistSeq) {
+              writeStoredSeq(storageKey, 0);
+            }
+            socket.close(1000, 'Resync from server head');
+            return;
+          }
           setStatus('live');
         }
       };

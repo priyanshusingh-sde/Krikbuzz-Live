@@ -14,26 +14,26 @@ export function ChatMessageItem({ message, isOwn = false }) {
 
   return (
     <article
-      className={`rounded-xl px-3.5 py-2.5 text-sm shadow-sm ${
+      className={`rounded-2xl px-4 py-2.5 text-sm shadow-sm ${
         isOwn
-          ? 'bg-lavender text-charcoal ml-6'
-          : 'bg-charcoal text-white mr-6'
+          ? 'ml-6 bg-lavender text-charcoal'
+          : 'mr-6 bg-canvas text-charcoal border border-charcoal/5'
       }`}
     >
       <header className="flex items-baseline justify-between gap-2">
-        <span className={`font-bold ${isOwn ? 'text-charcoal' : 'text-lemon'}`}>
+        <span className="font-extrabold text-charcoal">
           {String(message?.userName ?? 'Fan')}
         </span>
         {timeLabel && (
           <time
-            className={`text-xs ${isOwn ? 'text-charcoal/80' : 'text-white/70'}`}
+            className="text-[11px] font-medium text-charcoal/60"
             dateTime={String(message.createdAt)}
           >
             {timeLabel}
           </time>
         )}
       </header>
-      <p className="mt-1 break-words whitespace-pre-wrap">
+      <p className="mt-0.5 break-words whitespace-pre-wrap text-charcoal/90">
         {String(message?.text ?? '')}
       </p>
     </article>

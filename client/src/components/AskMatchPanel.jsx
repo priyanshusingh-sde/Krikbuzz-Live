@@ -85,7 +85,7 @@ export function AskMatchPanel({ matchId = 'demo', onAsk = askMatch }) {
   return (
     <div className="space-y-4">
       <form onSubmit={handleSubmit} className="space-y-3">
-        <label htmlFor="ask-question-input" className="block text-sm font-bold text-lemon">
+        <label htmlFor="ask-question-input" className="block text-sm font-extrabold text-charcoal">
           Ask the match (grounded in live data only)
         </label>
         <div className="flex flex-col gap-2 sm:flex-row">
@@ -96,7 +96,7 @@ export function AskMatchPanel({ matchId = 'demo', onAsk = askMatch }) {
             maxLength={240}
             onChange={(e) => setQuestion(e.target.value)}
             placeholder="e.g. Who is the top scorer?"
-            className="flex-1 rounded-xl bg-white px-4 py-2.5 text-sm font-medium text-charcoal placeholder:text-charcoal/55"
+            className="flex-1 rounded-full bg-canvas px-4 py-2.5 text-sm font-medium text-charcoal placeholder:text-charcoal/45"
           />
           <div className="flex gap-2">
             {voiceSupported && (
@@ -105,10 +105,10 @@ export function AskMatchPanel({ matchId = 'demo', onAsk = askMatch }) {
                 onClick={handleVoiceToggle}
                 aria-pressed={listening}
                 aria-label={listening ? 'Stop voice input' : 'Ask using voice'}
-                className={`rounded-xl px-4 py-2.5 text-sm font-bold transition-opacity ${
+                className={`rounded-full px-4 py-2.5 text-sm font-bold transition-opacity ${
                   listening
                     ? 'bg-lemon text-charcoal'
-                    : 'bg-white/15 text-lemon hover:bg-white/25'
+                    : 'bg-lavender text-charcoal hover:opacity-90'
                 }`}
               >
                 {listening ? 'Listening...' : 'Voice'}
@@ -117,14 +117,14 @@ export function AskMatchPanel({ matchId = 'demo', onAsk = askMatch }) {
             <button
               type="submit"
               disabled={loading || !question.trim()}
-              className="rounded-xl bg-lavender px-5 py-2.5 text-sm font-bold text-charcoal transition-opacity hover:opacity-90 disabled:opacity-50"
+              className="rounded-full bg-charcoal px-5 py-2.5 text-sm font-bold text-white transition-opacity hover:opacity-90 disabled:opacity-50"
             >
               {loading ? 'Asking...' : 'Ask'}
             </button>
           </div>
         </div>
         {!voiceSupported && (
-          <p className="text-xs text-white/75">
+          <p className="text-xs font-medium text-charcoal/60">
             Voice input is unavailable in this browser — type your question above.
           </p>
         )}
@@ -139,7 +139,7 @@ export function AskMatchPanel({ matchId = 'demo', onAsk = askMatch }) {
               setQuestion(prompt);
               runQuestion(prompt);
             }}
-            className="rounded-full bg-white/10 px-3 py-1 text-xs font-semibold text-lemon hover:bg-white/20"
+            className="rounded-full bg-canvas px-3.5 py-1.5 text-xs font-bold text-charcoal transition-colors hover:bg-lemon"
           >
             {prompt}
           </button>
@@ -147,7 +147,7 @@ export function AskMatchPanel({ matchId = 'demo', onAsk = askMatch }) {
       </div>
 
       {error && (
-        <p role="alert" className="rounded-xl bg-lavender/25 px-4 py-2.5 text-sm font-semibold text-white">
+        <p role="alert" className="rounded-2xl bg-lavender px-4 py-2.5 text-sm font-bold text-charcoal">
           {error}
         </p>
       )}
@@ -155,12 +155,12 @@ export function AskMatchPanel({ matchId = 'demo', onAsk = askMatch }) {
       <div
         role="status"
         aria-live="polite"
-        className="rounded-xl bg-white/10 px-4 py-3 text-sm text-white"
+        className="rounded-2xl bg-canvas px-4 py-3.5 text-sm font-medium text-charcoal"
       >
         {loading && <span>Checking stored match stats...</span>}
         {!loading && answer && <p className="leading-relaxed">{answer}</p>}
         {!loading && !answer && (
-          <p className="text-white/75">
+          <p className="text-charcoal/65">
             Ask about the score, top scorer, best bowler, wickets, run rate, last over, or a batter&apos;s stats.
           </p>
         )}

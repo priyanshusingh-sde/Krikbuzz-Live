@@ -118,7 +118,9 @@ describe('MatchPage mobile-first UI', () => {
     renderMatchPage();
 
     await waitFor(() => {
-      expect(screen.getByText('Solar Strikers vs Monsoon Royals')).toBeInTheDocument();
+      expect(
+        screen.getByRole('heading', { name: 'Solar Strikers vs Monsoon Royals' })
+      ).toBeInTheDocument();
     });
 
     const liveTab = screen.getByRole('tab', { name: 'Live' });
@@ -148,7 +150,9 @@ describe('MatchPage mobile-first UI', () => {
     renderMatchPage();
 
     await waitFor(() => {
-      expect(screen.getByText('Solar Strikers vs Monsoon Royals')).toBeInTheDocument();
+      expect(
+        screen.getByRole('heading', { name: 'Solar Strikers vs Monsoon Royals' })
+      ).toBeInTheDocument();
     });
 
     const ws = MockWebSocket.instances[0];
