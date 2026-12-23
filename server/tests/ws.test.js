@@ -213,4 +213,29 @@ describe('Native WebSocket hub (/ws)', () => {
 
     for (const ws of sockets) ws.terminate();
   });
+
+  it('recovers when a client connects with a stale since ahead of the server head', async () => {
+    const { server, hub, baseUrl } = await startTestServer({
+      loadMissedBalls: async () => [],
+      loadLatestSeq: async () => 5,
+    });
+    cleanups.push(async () => {
+      await hub.close();
+      await new Promise((r) => server.close(r));
+    });
+
+    const ws = new WebSocket(`${baseUrl}?matchId=demo&since=999`);
+    const messages = collectMessages(ws);
+    await waitForOpen(ws);
+
+    await waitFor(() => messages.some((m) => m.type === 'ready'));
+    const ready = messages.find((m) => m.type === 'ready');
+    expect(ready.serverLastSeq).toBe(5);
+    expect(ready.lastSeq).toBe(5);
+
+    // Subsequent live ball 6 must NOT be silently dropped
+    hub.broadcastBall({ matchId: 'demo', ball: sampleBall(6) });
+    await waitFor(() => messages.some((m) => m.type === 'ball' && m.seq === 6));
+    ws.close();
+  });
 });

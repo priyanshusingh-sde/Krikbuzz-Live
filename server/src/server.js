@@ -10,6 +10,7 @@ import {
   generateAndSaveInningsSummary,
 } from './services/ai.js';
 import { createSlidingWindowLimiter } from './services/chatRateLimit.js';
+import { createEmailAlertService } from './services/emailAlerts.js';
 import { getLeaderboard, scoreCompletedOver } from './services/predictions.js';
 import { createPushService } from './services/push.js';
 import {
@@ -19,7 +20,9 @@ import {
   createRedisSlidingWindowLimiter,
   createSimulatorLeaderLock,
 } from './services/redis.js';
+import { computeMatchScorecard } from './services/scorecard.js';
 import { DEMO_MATCH_ID, MatchSimulator } from './services/simulator.js';
+import { Ball, Match } from './models/index.js';
 import { createWebSocketHub } from './ws/hub.js';
 
 async function start() {
@@ -30,6 +33,7 @@ async function start() {
   let wsHub = null;
 
   const pushService = createPushService();
+  const emailAlertService = createEmailAlertService();
 
   // Optional Redis pub/sub bridge for scaling across 2+ instances
   const redisBridge = createRedisClusterBridge({
@@ -112,12 +116,19 @@ async function start() {
       scorecard: payload.scorecard,
     });
 
-    // 3. Fire non-blocking Web Push notifications for wickets
-    if (payload.ball?.wicket && pushService.enabled) {
+    // 3. Fire non-blocking Web Push + Gmail email alerts for wickets
+    if (payload.ball?.wicket) {
+      if (pushService.enabled) {
+        setImmediate(() => {
+          pushService
+            .sendWicketPush({ matchId, ball: payload.ball, scorecard: payload.scorecard })
+            .catch((err) => console.error('[push] wicket notification failed:', err.message));
+        });
+      }
       setImmediate(() => {
-        pushService
-          .sendWicketPush({ matchId, ball: payload.ball, scorecard: payload.scorecard })
-          .catch((err) => console.error('[push] wicket notification failed:', err.message));
+        emailAlertService
+          .sendWicketEmails({ matchId, ball: payload.ball, scorecard: payload.scorecard })
+          .catch((err) => console.error('[email-alert] wicket email failed:', err.message));
       });
     }
   };
@@ -199,10 +210,28 @@ async function start() {
     loginRateLimiter,
     askRateLimiter,
     pushService,
+    emailAlertService,
   });
 
   const server = http.createServer(app);
-  wsHub = createWebSocketHub(server, { path: '/ws' });
+  wsHub = createWebSocketHub(server, {
+    path: '/ws',
+    loadLatestSeq: async (matchId) => {
+      const m = await Match.findOne({ matchId });
+      return m ? Number(m.lastSeq ?? 0) : null;
+    },
+    loadLatestScorecard: async (matchId) => {
+      const m = await Match.findOne({ matchId });
+      if (!m) return null;
+      const cycleBalls = await Ball.find({ matchId, cycle: m.currentCycle }).sort({ seq: 1 });
+      const plainBalls = cycleBalls.map((b) => (typeof b.toJSON === 'function' ? b.toJSON() : b));
+      return computeMatchScorecard(plainBalls, {
+        oversPerInnings: m.oversPerInnings,
+        maxWickets: Math.max(1, (m.teams?.[0]?.squad?.length || 11) - 1),
+        teams: m.teams,
+      });
+    },
+  });
 
   let usingMemoryStore = false;
   try {

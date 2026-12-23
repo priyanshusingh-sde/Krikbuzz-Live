@@ -35,6 +35,30 @@ export function createChatRouter(options = {}) {
   const moderate = options.moderate ?? moderateChatMessage;
   const onChatMessage = options.onChatMessage ?? null;
 
+  // Shared chat history so multiple users joining at different times see the exact same chat
+  router.get('/chat', async (req, res, next) => {
+    try {
+      const matchId = req.params.id;
+      const match = await Match.findOne({ matchId });
+      if (!match) {
+        return next(new AppError(404, `Match not found: ${matchId}`));
+      }
+
+      const rawLimit = Number.parseInt(String(req.query.limit || '50'), 10);
+      const limit = Number.isFinite(rawLimit) ? Math.min(100, Math.max(1, rawLimit)) : 50;
+
+      const query = ChatMessage.find({ matchId });
+      const sorted = typeof query.sort === 'function' ? query.sort({ createdAt: -1 }) : query;
+      const limited =
+        typeof sorted.limit === 'function' ? await sorted.limit(limit) : (await sorted).slice(0, limit);
+
+      const ordered = [...limited].reverse().map(toSafeChatMessage);
+      return res.status(200).json({ messages: ordered });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
   router.post('/chat', requireAuth, async (req, res, next) => {
     try {
       const parsed = chatBodySchema.safeParse(req.body);

@@ -3,6 +3,7 @@ import { RollingScore } from './ScoreEffects.jsx';
 export function MatchHeroCard({
   title,
   teamLabel,
+  battingTeam,
   scoreValue,
   overs,
   runRate,
@@ -64,8 +65,14 @@ export function MatchHeroCard({
         </div>
       </div>
 
-      <div className="relative z-10 mt-6 flex items-end justify-between gap-3">
-        <div>
+      <div className="relative z-10 mt-5 flex items-end justify-between gap-3">
+        <div className="space-y-1.5">
+          {battingTeam && (
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-charcoal px-2.5 py-0.5 text-[11px] font-extrabold text-lemon">
+              <span className="h-1.5 w-1.5 rounded-full bg-lemon" aria-hidden="true" />
+              Batting: {battingTeam}
+            </span>
+          )}
           <p className="text-4xl font-black tracking-tight text-charcoal sm:text-5xl">
             <RollingScore value={scoreValue} />
           </p>

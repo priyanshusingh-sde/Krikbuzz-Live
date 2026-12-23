@@ -54,6 +54,10 @@ export function getLeaderboard(matchId, signal) {
   return requestJson(`/api/matches/${encodeURIComponent(matchId)}/leaderboard`, { signal });
 }
 
+export function getChatHistory(matchId, limit = 50, signal) {
+  return requestJson(`/api/matches/${encodeURIComponent(matchId)}/chat?limit=${limit}`, { signal });
+}
+
 export function sendChatMessage(matchId, text, token) {
   return requestJson(`/api/matches/${encodeURIComponent(matchId)}/chat`, {
     method: 'POST',
@@ -62,10 +66,32 @@ export function sendChatMessage(matchId, text, token) {
   });
 }
 
+export function getAlertStatus(matchId, token, signal) {
+  return requestJson(`/api/alerts/status?matchId=${encodeURIComponent(matchId)}`, {
+    token,
+    signal,
+  });
+}
+
+export function toggleEmailAlerts(matchId, token, enabled) {
+  return requestJson('/api/alerts/toggle', {
+    method: 'POST',
+    body: { matchId, ...(enabled !== undefined ? { enabled } : {}) },
+    token,
+  });
+}
+
 export function askMatch(matchId, question) {
   return requestJson(`/api/matches/${encodeURIComponent(matchId)}/ask`, {
     method: 'POST',
     body: { question },
+  });
+}
+
+export function transcribeAudio(matchId, payload) {
+  return requestJson(`/api/matches/${encodeURIComponent(matchId)}/transcribe`, {
+    method: 'POST',
+    body: payload,
   });
 }
 

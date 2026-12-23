@@ -3,6 +3,7 @@ import express from 'express';
 import helmet from 'helmet';
 import { env } from './config/env.js';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
+import { createAlertsRouter } from './routes/alerts.js';
 import { createAskRouter } from './routes/ask.js';
 import { createAuthRouter } from './routes/auth.js';
 import { createChatRouter } from './routes/chat.js';
@@ -42,6 +43,7 @@ export function createApp(options = {}) {
   app.use('/api/health', healthRouter);
   app.use('/api/auth', createAuthRouter({ loginRateLimiter: options.loginRateLimiter }));
   app.use('/api/push', createPushRouter({ pushService: options.pushService }));
+  app.use('/api/alerts', createAlertsRouter({ emailAlertService: options.emailAlertService }));
   app.use(
     '/api/matches',
     createMatchesRouter({

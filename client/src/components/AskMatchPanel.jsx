@@ -1,9 +1,37 @@
-import { useRef, useState } from 'react';
-import { askMatch } from '../lib/api.js';
+import { useEffect, useRef, useState } from 'react';
+import { askMatch, transcribeAudio } from '../lib/api.js';
 
 function getSpeechRecognitionCtor() {
   if (typeof window === 'undefined') return null;
   return window.SpeechRecognition || window.webkitSpeechRecognition || null;
+}
+
+function describeVoiceError(code) {
+  switch (code) {
+    case 'not-allowed':
+    case 'service-not-allowed':
+      return 'Microphone permission blocked. Allow mic access in browser settings or type below.';
+    case 'audio-capture':
+      return 'No microphone detected. Please connect a mic or type your question.';
+    case 'no-speech':
+      return 'No speech heard. Tap Voice and try speaking closer to the mic.';
+    case 'network':
+      return 'This browser blocked built-in speech (common in embedded browsers/Brave). Open in Google Chrome for instant voice, or add GEMINI_API_KEY / GROQ_API_KEY in server/.env for universal voice.';
+    default:
+      return 'Voice input failed. Please type your question below.';
+  }
+}
+
+function blobToBase64(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const result = String(reader.result || '');
+      resolve(result.includes(',') ? result.split(',')[1] : result);
+    };
+    reader.onerror = reject;
+    reader.readAsDataURL(blob);
+  });
 }
 
 export function AskMatchPanel({ matchId = 'demo', onAsk = askMatch }) {
@@ -12,9 +40,94 @@ export function AskMatchPanel({ matchId = 'demo', onAsk = askMatch }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [listening, setListening] = useState(false);
+  const [voiceHint, setVoiceHint] = useState('');
   const recognitionRef = useRef(null);
+  const mediaRecorderRef = useRef(null);
+  const finalTranscriptRef = useRef('');
 
-  const voiceSupported = Boolean(getSpeechRecognitionCtor());
+  const canRecordAudio =
+    typeof window !== 'undefined' &&
+    Boolean(window.MediaRecorder) &&
+    Boolean(navigator.mediaDevices?.getUserMedia);
+  const voiceSupported = Boolean(getSpeechRecognitionCtor()) || canRecordAudio;
+
+  useEffect(
+    () => () => {
+      if (recognitionRef.current) {
+        try {
+          recognitionRef.current.abort();
+        } catch {
+          // Ignore teardown error
+        }
+        recognitionRef.current = null;
+      }
+      if (mediaRecorderRef.current?.state === 'recording') {
+        try {
+          mediaRecorderRef.current.stop();
+        } catch {
+          // Ignore teardown error
+        }
+      }
+    },
+    []
+  );
+
+  const startServerFallbackRecording = async () => {
+    if (!canRecordAudio) {
+      setError(describeVoiceError('network'));
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const recorder = new MediaRecorder(stream);
+      const chunks = [];
+      mediaRecorderRef.current = recorder;
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data?.size > 0) chunks.push(ev.data);
+      };
+
+      recorder.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop());
+        mediaRecorderRef.current = null;
+        setListening(false);
+        setVoiceHint('Transcribing audio...');
+
+        try {
+          const blob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
+          const audioBase64 = await blobToBase64(blob);
+          const data = await transcribeAudio(matchId, {
+            audioBase64,
+            mimeType: blob.type || 'audio/webm',
+          });
+          setVoiceHint('');
+          if (data?.transcript) {
+            setQuestion(data.transcript);
+            runQuestion(data.transcript);
+          } else {
+            setError('Could not hear a question. Please try again or type below.');
+          }
+        } catch (err) {
+          setVoiceHint('');
+          setError(
+            err.status === 503
+              ? describeVoiceError('network')
+              : err.message || 'Voice transcription failed. Please type below.'
+          );
+        }
+      };
+
+      setError('');
+      setListening(true);
+      setVoiceHint('Recording… tap Voice again to stop & ask');
+      recorder.start();
+    } catch {
+      setListening(false);
+      setVoiceHint('');
+      setError(describeVoiceError('not-allowed'));
+    }
+  };
 
   const runQuestion = async (rawQuestion) => {
     const trimmed = String(rawQuestion ?? '').trim();
@@ -38,41 +151,103 @@ export function AskMatchPanel({ matchId = 'demo', onAsk = askMatch }) {
   };
 
   const handleVoiceToggle = () => {
-    const SpeechRecognition = getSpeechRecognitionCtor();
-    if (!SpeechRecognition) return;
-
-    if (listening && recognitionRef.current) {
-      recognitionRef.current.stop();
-      setListening(false);
+    if (listening && mediaRecorderRef.current?.state === 'recording') {
+      mediaRecorderRef.current.stop();
       return;
     }
 
-    const recognition = new SpeechRecognition();
+    const SpeechRecognition = getSpeechRecognitionCtor();
+    if (!SpeechRecognition) {
+      startServerFallbackRecording();
+      return;
+    }
+
+    if (listening && recognitionRef.current) {
+      try {
+        recognitionRef.current.stop();
+      } catch {
+        // Ignore stop errors
+      }
+      setListening(false);
+      setVoiceHint('');
+      return;
+    }
+
+    let recognition;
+    try {
+      recognition = new SpeechRecognition();
+    } catch {
+      setError('Could not start voice recognition. Please type your question below.');
+      return;
+    }
+
     recognition.lang = 'en-IN';
-    recognition.interimResults = false;
+    recognition.interimResults = true;
+    recognition.continuous = false;
     recognition.maxAlternatives = 1;
+    finalTranscriptRef.current = '';
     recognitionRef.current = recognition;
 
+    recognition.onstart = () => {
+      setListening(true);
+      setError('');
+      setVoiceHint('Listening… speak your question now');
+    };
+
     recognition.onresult = (event) => {
-      const transcript = event.results?.[0]?.[0]?.transcript?.trim() || '';
-      if (transcript) {
-        setQuestion(transcript);
-        runQuestion(transcript);
+      let interim = '';
+      let finalText = finalTranscriptRef.current;
+
+      for (let i = event.resultIndex ?? 0; i < event.results.length; i += 1) {
+        const res = event.results[i];
+        const text = res?.[0]?.transcript || '';
+        if (res?.isFinal || res?.isFinal === undefined) {
+          finalText += `${text} `;
+        } else {
+          interim += text;
+        }
+      }
+
+      finalTranscriptRef.current = finalText;
+      const combined = (finalText + interim).trim();
+      if (combined) {
+        setQuestion(combined);
       }
     };
 
-    recognition.onerror = () => {
-      setError('Voice input failed. Please type your question below.');
+    recognition.onerror = (event) => {
+      recognitionRef.current = null;
       setListening(false);
+      setVoiceHint('');
+      if (event?.error === 'network' && canRecordAudio) {
+        // Automatically switch to MediaRecorder -> server transcription fallback
+        startServerFallbackRecording();
+        return;
+      }
+      setError(describeVoiceError(event?.error));
     };
 
     recognition.onend = () => {
       setListening(false);
+      setVoiceHint('');
+      recognitionRef.current = null;
+      const spoken = finalTranscriptRef.current.trim();
+      if (spoken) {
+        runQuestion(spoken);
+      }
     };
 
-    setError('');
-    setListening(true);
-    recognition.start();
+    try {
+      setError('');
+      setListening(true);
+      setVoiceHint('Starting microphone...');
+      recognition.start();
+    } catch {
+      setError('Microphone could not start. Please allow mic permission or type below.');
+      setListening(false);
+      setVoiceHint('');
+      recognitionRef.current = null;
+    }
   };
 
   const quickPrompts = [
@@ -105,12 +280,16 @@ export function AskMatchPanel({ matchId = 'demo', onAsk = askMatch }) {
                 onClick={handleVoiceToggle}
                 aria-pressed={listening}
                 aria-label={listening ? 'Stop voice input' : 'Ask using voice'}
-                className={`rounded-full px-4 py-2.5 text-sm font-bold transition-opacity ${
+                className={`inline-flex items-center gap-1.5 rounded-full px-4 py-2.5 text-sm font-bold transition-all ${
                   listening
-                    ? 'bg-lemon text-charcoal'
+                    ? 'animate-pulse bg-yellow-card text-charcoal ring-2 ring-charcoal'
                     : 'bg-lavender text-charcoal hover:opacity-90'
                 }`}
               >
+                <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2.2">
+                  <rect x="9" y="2" width="6" height="12" rx="3" />
+                  <path d="M5 10a7 7 0 0 0 14 0M12 19v3M8 22h8" strokeLinecap="round" />
+                </svg>
                 {listening ? 'Listening...' : 'Voice'}
               </button>
             )}
@@ -123,6 +302,11 @@ export function AskMatchPanel({ matchId = 'demo', onAsk = askMatch }) {
             </button>
           </div>
         </div>
+        {voiceHint && (
+          <p className="text-xs font-bold text-forest" role="status" aria-live="polite">
+            {voiceHint}
+          </p>
+        )}
         {!voiceSupported && (
           <p className="text-xs font-medium text-charcoal/60">
             Voice input is unavailable in this browser — type your question above.

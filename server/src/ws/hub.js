@@ -40,6 +40,8 @@ export function createWebSocketHub(server, options = {}) {
       }).sort({ seq: 1 });
       return docs.map(toPlainBall);
     });
+  const loadLatestScorecard = options.loadLatestScorecard ?? null;
+  const loadLatestSeq = options.loadLatestSeq ?? null;
 
   // Map<matchId, Set<ClientEntry>>
   const rooms = new Map();
@@ -213,6 +215,24 @@ export function createWebSocketHub(server, options = {}) {
       entry.lastSentSeq = seq;
     }
 
+    // Check actual server DB head while still buffering live balls so a stale `since`
+    // (e.g. after a dev in-memory DB restart) resets cleanly before buffer drain.
+    let serverLastSeq = null;
+    if (loadLatestSeq) {
+      try {
+        const latest = await loadLatestSeq(matchId);
+        if (Number.isFinite(Number(latest))) {
+          serverLastSeq = Number(latest);
+        }
+      } catch {
+        serverLastSeq = null;
+      }
+    }
+
+    if (serverLastSeq !== null && since > serverLastSeq && entry.lastSentSeq === since) {
+      entry.lastSentSeq = serverLastSeq;
+    }
+
     // Step 4: Flush buffered live balls, skipping any seq already sent
     const pending = entry.buffer.sort((a, b) => a.seq - b.seq);
     entry.buffer = [];
@@ -227,12 +247,23 @@ export function createWebSocketHub(server, options = {}) {
     // Step 5: Transition synchronously to live mode (no yield between buffer drain and flip)
     entry.replaying = false;
 
+    let readyScorecard = null;
+    if (loadLatestScorecard) {
+      try {
+        readyScorecard = await loadLatestScorecard(matchId);
+      } catch {
+        readyScorecard = null;
+      }
+    }
+
     sendRaw(
       entry,
       JSON.stringify({
         type: 'ready',
         matchId,
         lastSeq: entry.lastSentSeq,
+        ...(serverLastSeq !== null ? { serverLastSeq } : {}),
+        ...(readyScorecard ? { scorecard: readyScorecard } : {}),
       })
     );
   });

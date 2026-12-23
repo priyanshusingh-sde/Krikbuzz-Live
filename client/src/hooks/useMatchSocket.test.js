@@ -125,4 +125,38 @@ describe('useMatchSocket hook', () => {
     });
     expect(MockWebSocket.instances).toHaveLength(2);
   });
+
+  it('self-heals when stored lastSeq is ahead of serverLastSeq on ready', () => {
+    window.sessionStorage.setItem('krikbuzz:lastSeq:demo', '500');
+    const { result, unmount } = renderHook(() =>
+      useMatchSocket('demo', {
+        persistSeq: true,
+        baseDelayMs: 50,
+        maxDelayMs: 200,
+      })
+    );
+
+    expect(MockWebSocket.instances[0].url).toContain('since=500');
+
+    act(() => {
+      MockWebSocket.instances[0].open();
+      MockWebSocket.instances[0].receive({
+        type: 'ready',
+        matchId: 'demo',
+        lastSeq: 12,
+        serverLastSeq: 12,
+      });
+    });
+
+    expect(window.sessionStorage.getItem('krikbuzz:lastSeq:demo')).toBe('0');
+    expect(result.current.lastSeq).toBe(0);
+
+    act(() => {
+      vi.advanceTimersByTime(100);
+    });
+
+    expect(MockWebSocket.instances).toHaveLength(2);
+    expect(MockWebSocket.instances[1].url).toContain('since=0');
+    unmount();
+  });
 });

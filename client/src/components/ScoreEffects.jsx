@@ -35,21 +35,54 @@ export function RollingScore({ value, className = '' }) {
 
 const BURST_CONFIG = {
   four: {
-    label: 'FOUR!',
+    label: 'FOUR! +4',
     sub: 'Cracking boundary',
     bg: 'bg-lemon text-charcoal',
+    sparks: ['#1E2022', '#B9A6F2', '#E87447', '#FFFFFF'],
+    motionProps: {
+      initial: { opacity: 0, scale: 0.65, x: -24 },
+      animate: { opacity: 1, scale: [0.65, 1.08, 1], x: [ -24, 6, 0 ] },
+      exit: { opacity: 0, scale: 1.08, x: 24 },
+    },
   },
   six: {
-    label: 'SIX!',
-    sub: 'Massive hit over the ropes',
-    bg: 'bg-lemon text-charcoal',
+    label: 'SIX! +6',
+    sub: 'Launched out of the park!',
+    bg: 'bg-yellow-card text-charcoal',
+    sparks: ['#E87447', '#B9A6F2', '#1E2022', '#FFFFFF', '#1C4A3A'],
+    motionProps: {
+      initial: { opacity: 0, scale: 0.5, y: 26, rotate: -6 },
+      animate: { opacity: 1, scale: [0.5, 1.15, 1], y: [26, -8, 0], rotate: [-6, 3, 0] },
+      exit: { opacity: 0, scale: 1.2, y: -22 },
+    },
   },
   wicket: {
     label: 'WICKET!',
-    sub: 'Big breakthrough',
+    sub: 'Stumps shattered!',
     bg: 'bg-lavender text-charcoal',
+    sparks: ['#1E2022', '#E87447', '#FFF27A', '#FFFFFF'],
+    motionProps: {
+      initial: { opacity: 0, scale: 0.75, x: 0 },
+      animate: {
+        opacity: 1,
+        scale: [0.75, 1.08, 1],
+        x: [0, -10, 10, -7, 7, -3, 0],
+      },
+      exit: { opacity: 0, scale: 0.9, y: 12 },
+    },
   },
 };
+
+const SPARK_VECTORS = [
+  { x: -72, y: -26 },
+  { x: 74, y: -24 },
+  { x: -56, y: 24 },
+  { x: 60, y: 22 },
+  { x: 0, y: -34 },
+  { x: -84, y: 0 },
+  { x: 84, y: 2 },
+  { x: 18, y: 30 },
+];
 
 export function BallBurstOverlay({ event }) {
   const config = event ? BURST_CONFIG[event.kind] : null;
@@ -59,16 +92,29 @@ export function BallBurstOverlay({ event }) {
       {config && (
         <motion.div
           key={event.id}
-          initial={{ opacity: 0, scale: 0.85, y: 10 }}
-          animate={{ opacity: 1, scale: 1, y: 0 }}
-          exit={{ opacity: 0, scale: 1.05, y: -8 }}
-          transition={{ duration: 0.28, ease: 'easeOut' }}
+          initial={config.motionProps.initial}
+          animate={config.motionProps.animate}
+          exit={config.motionProps.exit}
+          transition={{ duration: 0.45, ease: 'easeOut' }}
           role="status"
           aria-live="assertive"
-          className={`pointer-events-none rounded-xl px-4 py-2 text-center shadow-lg ${config.bg}`}
+          className={`pointer-events-none relative overflow-hidden rounded-2xl px-4 py-3 text-center shadow-xl ${config.bg}`}
         >
-          <p className="text-lg font-black tracking-wide">{config.label}</p>
-          <p className="text-xs font-bold">{event.detail || config.sub}</p>
+          {/* Burst spark particles (transform + opacity only) */}
+          {SPARK_VECTORS.map((vec, idx) => (
+            <motion.span
+              key={idx}
+              aria-hidden="true"
+              initial={{ opacity: 1, x: 0, y: 0, scale: 0.5 }}
+              animate={{ opacity: 0, x: vec.x, y: vec.y, scale: 1.4 }}
+              transition={{ duration: 0.75, ease: 'easeOut' }}
+              className="pointer-events-none absolute left-1/2 top-1/2 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full"
+              style={{ backgroundColor: config.sparks[idx % config.sparks.length] }}
+            />
+          ))}
+
+          <p className="relative z-10 text-2xl font-black tracking-wide">{config.label}</p>
+          <p className="relative z-10 text-xs font-extrabold">{event.detail || config.sub}</p>
         </motion.div>
       )}
     </AnimatePresence>

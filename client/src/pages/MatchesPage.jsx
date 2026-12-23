@@ -3,7 +3,7 @@ import { motion } from 'framer-motion';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useOutletContext } from 'react-router-dom';
 import { FeatureCardArtwork, MatchHeroCard } from '../components/MatchHeroCard.jsx';
-import { PageTransition, SkeletonBlock } from '../components/ScoreEffects.jsx';
+import { BallBurstOverlay, PageTransition, SkeletonBlock } from '../components/ScoreEffects.jsx';
 import { useMatchSocket } from '../hooks/useMatchSocket.js';
 import { getMatches } from '../lib/api.js';
 import { loadOfflineScorecard, saveOfflineScorecard } from '../lib/offlineCache.js';
@@ -90,6 +90,8 @@ export function MatchesPage() {
   const [error, setError] = useState('');
   const [offlineNote, setOfflineNote] = useState(false);
   const [search, setSearch] = useState('');
+  const [burstEvent, setBurstEvent] = useState(null);
+  const burstTimerRef = useRef(null);
   // 'cards' (first folder icon) shows Cards heading + cards grid as-is;
   // 'stack' (second windows icon) shows Stack heading + overlapping stacked cards.
   const outletCtx = useOutletContext();
@@ -97,6 +99,19 @@ export function MatchesPage() {
   const viewMode = outletCtx?.homeViewMode ?? localViewMode;
   const setViewMode = outletCtx?.setHomeViewMode ?? setLocalViewMode;
   const cardsContainerRef = useRef(null);
+
+  const triggerBurst = useCallback((kind, detail) => {
+    if (burstTimerRef.current) window.clearTimeout(burstTimerRef.current);
+    setBurstEvent({ id: `${kind}-${Date.now()}`, kind, detail });
+    burstTimerRef.current = window.setTimeout(() => setBurstEvent(null), 1400);
+  }, []);
+
+  useEffect(
+    () => () => {
+      if (burstTimerRef.current) window.clearTimeout(burstTimerRef.current);
+    },
+    []
+  );
 
   const load = useCallback(async (signal, silent = false) => {
     if (!silent) {
@@ -146,42 +161,67 @@ export function MatchesPage() {
   }, [load]);
 
   // Real-time WebSocket updates for the homepage live match card
-  const handleLiveBall = useCallback((ball, rawMsg) => {
-    const liveScorecard = rawMsg?.scorecard;
-    if (!liveScorecard) return;
+  const handleLiveBall = useCallback(
+    (ball, rawMsg) => {
+      if (ball?.wicket) {
+        triggerBurst('wicket', `${ball.wicket.batterOut || ball.batter} (${ball.wicket.kind})`);
+      } else if (ball?.runsOffBat === 6) {
+        triggerBurst('six', `${ball.batter} clears the ropes!`);
+      } else if (ball?.runsOffBat === 4) {
+        triggerBurst('four', `${ball.batter} finds the fence!`);
+      }
 
-    setMatches((prev) => {
-      const targetId = rawMsg.matchId || ball?.matchId || 'demo';
-      const idx = prev.findIndex((m) => m.matchId === targetId);
-      if (idx === -1) return prev;
+      const liveScorecard = rawMsg?.scorecard;
+      if (!liveScorecard) return;
 
-      const current = prev[idx];
-      const nextStatus = liveScorecard.result
-        ? 'completed'
-        : liveScorecard.target &&
-            liveScorecard.currentInnings === 1 &&
-            liveScorecard.legalBalls >= (current.oversPerInnings || 5) * 6
-          ? 'innings_break'
-          : 'live';
+      setMatches((prev) => {
+        const targetId = rawMsg.matchId || ball?.matchId || 'demo';
+        const idx = prev.findIndex((m) => m.matchId === targetId);
+        if (idx === -1) return prev;
 
-      const updated = {
-        ...current,
-        status: nextStatus,
-        currentCycle: ball?.cycle ?? current.currentCycle,
-        currentInnings: liveScorecard.currentInnings ?? current.currentInnings,
-        scorecard: liveScorecard,
-      };
-      saveOfflineScorecard(targetId, { match: updated, scorecard: liveScorecard });
+        const current = prev[idx];
+        const nextStatus = liveScorecard.result
+          ? 'completed'
+          : liveScorecard.target &&
+              liveScorecard.currentInnings === 1 &&
+              liveScorecard.legalBalls >= (current.oversPerInnings || 5) * 6
+            ? 'innings_break'
+            : 'live';
 
-      const next = [...prev];
-      next[idx] = updated;
-      return next;
-    });
-  }, []);
+        const updated = {
+          ...current,
+          status: nextStatus,
+          currentCycle: ball?.cycle ?? current.currentCycle,
+          currentInnings: liveScorecard.currentInnings ?? current.currentInnings,
+          scorecard: liveScorecard,
+        };
+        saveOfflineScorecard(targetId, { match: updated, scorecard: liveScorecard });
 
+        const next = [...prev];
+        next[idx] = updated;
+        return next;
+      });
+    },
+    [triggerBurst]
+  );
+
+  // Never persist lastSeq from the homepage preview socket so /match/demo keeps full replay cleanly
   useMatchSocket('demo', {
     enabled: true,
+    persistSeq: false,
+    initialSince: 0,
     onBall: handleLiveBall,
+    onMessage: (msg) => {
+      if (msg?.type === 'ready' && msg.scorecard) {
+        setMatches((prev) => {
+          const idx = prev.findIndex((m) => m.matchId === (msg.matchId || 'demo'));
+          if (idx === -1) return prev;
+          const next = [...prev];
+          next[idx] = { ...next[idx], scorecard: msg.scorecard };
+          return next;
+        });
+      }
+    },
   });
 
   // GSAP stagger entrance when switching between Cards and Stack views
@@ -382,6 +422,7 @@ export function MatchesPage() {
                     <MatchHeroCard
                       title={match.title}
                       teamLabel={`${inn?.teamShort || inn?.team || 'LIVE'} · Inn ${innNum}`}
+                      battingTeam={inn?.team}
                       scoreValue={sc ? `${sc.runs}/${sc.wickets}` : '0/0'}
                       overs={sc?.overs ?? '0.0'}
                       runRate={sc?.runRate ?? 0}
@@ -389,6 +430,11 @@ export function MatchesPage() {
                       statusLabel={statusLabel}
                     />
                   </Link>
+                  {burstEvent && (
+                    <div className="mt-3">
+                      <BallBurstOverlay event={burstEvent} />
+                    </div>
+                  )}
                 </motion.div>
               );
             })}

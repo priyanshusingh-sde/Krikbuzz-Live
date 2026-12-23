@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'framer-motion';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom';
 import { AskMatchPanel } from '../components/AskMatchPanel.jsx';
 import { ChatMessageItem } from '../components/ChatMessageItem.jsx';
@@ -13,6 +13,7 @@ import { WicketPushButton } from '../components/WicketPushButton.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useMatchSocket } from '../hooks/useMatchSocket.js';
 import {
+  getChatHistory,
   getLeaderboard,
   getMatches,
   sendChatMessage,
@@ -36,6 +37,37 @@ function ballBadgeLabel(ball) {
   if (ball?.extraType === 'wide') return 'WD';
   if (ball?.extraType === 'no-ball') return 'NB';
   return String(Number(ball?.runsOffBat ?? 0));
+}
+
+function ballBadgeClass(ball) {
+  if (ball?.wicket) return 'bg-lavender text-charcoal';
+  if (ball?.runsOffBat >= 4) return 'bg-yellow-card text-charcoal';
+  return 'bg-charcoal text-lemon';
+}
+
+function formatFallbackCommentary(ball) {
+  if (!ball) return '';
+  const batter = ball.batter || 'Batter';
+  const bowler = ball.bowler || 'Bowler';
+  if (ball.wicket) {
+    const fielder = ball.wicket.fielder ? ` c ${ball.wicket.fielder}` : '';
+    return `WICKET! ${ball.wicket.batterOut || batter} is ${ball.wicket.kind || 'out'}${fielder} off ${bowler}.`;
+  }
+  if (ball.extraType === 'wide') return `Wide ball from ${bowler}! 1 extra added.`;
+  if (ball.extraType === 'no-ball') {
+    const batNote = ball.runsOffBat > 0 ? ` plus ${ball.runsOffBat} off the bat` : '';
+    return `No-ball by ${bowler}! ${ball.extras || 1} extra${batNote}.`;
+  }
+  if (ball.runsOffBat === 6) return `SIX! ${batter} launches ${bowler} over the ropes!`;
+  if (ball.runsOffBat === 4) return `FOUR! ${batter} cracks ${bowler} to the boundary!`;
+  if (ball.runsOffBat === 0) return `Dot ball. Tight delivery from ${bowler} to ${batter}.`;
+  if (ball.runsOffBat === 1) return `1 run. ${batter} rotates strike off ${bowler}.`;
+  return `${ball.runsOffBat} runs! ${batter} plays ${bowler} cleanly.`;
+}
+
+function isNearTop(el, threshold = 64) {
+  if (!el) return true;
+  return el.scrollTop <= threshold;
 }
 
 function isNearBottom(el, threshold = 64) {
@@ -137,11 +169,16 @@ export function MatchPage() {
   const [searchParams] = useSearchParams();
   const { user, token } = useAuth();
 
-  const initialTab = TABS.some((t) => t.id === searchParams.get('tab'))
-    ? searchParams.get('tab')
-    : 'live';
+  const tabParam = searchParams.get('tab');
+  const initialTab = TABS.some((t) => t.id === tabParam) ? tabParam : 'live';
 
   const [activeTab, setActiveTab] = useState(initialTab);
+
+  useEffect(() => {
+    if (tabParam && TABS.some((t) => t.id === tabParam)) {
+      setActiveTab(tabParam);
+    }
+  }, [tabParam]);
   const [match, setMatch] = useState(null);
   const [initialScorecard, setInitialScorecard] = useState(null);
   const [loadingMatch, setLoadingMatch] = useState(true);
@@ -185,7 +222,7 @@ export function MatchPage() {
     setBurstEvent({ id: `${kind}-${Date.now()}`, kind, detail });
     burstTimerRef.current = window.setTimeout(() => {
       setBurstEvent(null);
-    }, 1100);
+    }, 1450);
   }, []);
 
   useEffect(
@@ -214,10 +251,16 @@ export function MatchPage() {
         setAnnouncement(`Score ${sc.runs} for ${sc.wickets} in ${sc.overs} overs.`);
       }
 
+      if (ball?.cycle !== undefined) {
+        setInningsSummary((prev) =>
+          prev && Number(prev.cycle) < Number(ball.cycle) ? null : prev
+        );
+      }
+
       if (feedPinnedRef.current) {
         window.requestAnimationFrame(() => {
           const el = feedScrollRef.current;
-          if (feedPinnedRef.current && el) el.scrollTop = el.scrollHeight;
+          if (feedPinnedRef.current && el) el.scrollTop = 0;
         });
       } else {
         setNewBallsCount((n) => n + 1);
@@ -271,8 +314,9 @@ export function MatchPage() {
       Promise.all([
         getMatches(signal),
         getLeaderboard(matchId, signal).catch(() => ({ leaderboard: [] })),
+        getChatHistory(matchId, 50, signal).catch(() => ({ messages: [] })),
       ])
-        .then(([matchesData, lbData]) => {
+        .then(([matchesData, lbData, chatData]) => {
           const found = matchesData.matches?.find((m) => m.matchId === matchId) || null;
           if (found) {
             setMatch(found);
@@ -284,11 +328,23 @@ export function MatchPage() {
             );
             setPredInnings(found.scorecard?.currentInnings || 1);
             setPredOver(nextOver);
+
+            // Sync latest innings summary for current cycle so late joiners see the exact same state
+            const cycleSummaries = (found.inningsSummaries || []).filter(
+              (s) => Number(s.cycle) === Number(found.currentCycle)
+            );
+            if (cycleSummaries.length > 0) {
+              setInningsSummary(cycleSummaries[cycleSummaries.length - 1]);
+            }
+
             saveOfflineScorecard(matchId, { match: found, scorecard: found.scorecard });
           } else {
             setMatchError(`Match "${matchId}" was not found.`);
           }
           setLeaderboard(lbData.leaderboard || []);
+          if (Array.isArray(chatData?.messages) && chatData.messages.length > 0) {
+            setChatMessages(chatData.messages);
+          }
         })
         .catch((err) => {
           if (err.name === 'AbortError') return;
@@ -324,7 +380,7 @@ export function MatchPage() {
   }, [match, matchId, socket.scorecard]);
 
   const handleFeedScroll = () => {
-    const pinned = isNearBottom(feedScrollRef.current);
+    const pinned = isNearTop(feedScrollRef.current);
     feedPinnedRef.current = pinned;
     if (pinned) setNewBallsCount(0);
   };
@@ -332,8 +388,8 @@ export function MatchPage() {
   const jumpToNewestBall = () => {
     const el = feedScrollRef.current;
     if (el) {
-      el.scrollTo?.({ top: el.scrollHeight, behavior: 'smooth' });
-      if (!el.scrollTo) el.scrollTop = el.scrollHeight;
+      el.scrollTo?.({ top: 0, behavior: 'smooth' });
+      if (!el.scrollTo) el.scrollTop = 0;
     }
     feedPinnedRef.current = true;
     setNewBallsCount(0);
@@ -425,6 +481,21 @@ export function MatchPage() {
 
   const activeInningsNum = scorecard?.currentInnings || 1;
   const activeInnings = scorecard?.innings?.[activeInningsNum];
+  const liveStatus = scorecard?.result
+    ? 'completed'
+    : scorecard?.target &&
+        activeInningsNum === 1 &&
+        (scorecard?.legalBalls || 0) >= (match?.oversPerInnings || 5) * 6
+      ? 'innings_break'
+      : match?.status || 'live';
+  const heroStatusLabel =
+    liveStatus === 'innings_break'
+      ? 'INNINGS BREAK'
+      : liveStatus === 'completed'
+        ? 'FINAL RESULT'
+        : activeInnings
+          ? `INNINGS ${activeInningsNum} · ${activeInnings.team}`
+          : 'LIVE MATCH';
   const connectionLabel = offlineAt
     ? 'Offline'
     : socket.status === 'live'
@@ -436,8 +507,27 @@ export function MatchPage() {
           : 'Connecting';
 
   const latestBall = socket.balls[socket.balls.length - 1];
+  const latestCycle = latestBall?.cycle ?? match?.currentCycle ?? null;
+  const currentCycleBalls = useMemo(() => {
+    if (latestCycle === null || latestCycle === undefined) return socket.balls;
+    const withCycle = socket.balls.filter((b) => b.cycle !== undefined);
+    if (withCycle.length === 0) return socket.balls;
+    return withCycle.filter((b) => Number(b.cycle) === Number(latestCycle));
+  }, [latestCycle, socket.balls]);
+
+  const newestFirstBalls = useMemo(
+    () => [...currentCycleBalls].reverse(),
+    [currentCycleBalls]
+  );
+  const recentBallsStrip = useMemo(
+    () => currentCycleBalls.slice(-6),
+    [currentCycleBalls]
+  );
+
   const latestCommentary = latestBall
-    ? commentaryBySeq[latestBall.seq] || latestBall.commentary || 'Waiting for commentary...'
+    ? commentaryBySeq[latestBall.seq] ||
+      latestBall.commentary ||
+      formatFallbackCommentary(latestBall)
     : 'Balls will stream here live';
   const topLeader = leaderboard[0];
 
@@ -506,13 +596,12 @@ export function MatchPage() {
                 compact
                 title={match?.title || `Match ${matchId}`}
                 teamLabel={activeInnings?.teamShort || activeInnings?.team || 'LIVE'}
+                battingTeam={activeInnings?.team}
                 scoreValue={scorecard ? `${scorecard.runs}/${scorecard.wickets}` : '0/0'}
                 overs={scorecard?.overs ?? '0.0'}
                 runRate={scorecard?.runRate ?? 0}
                 target={scorecard?.target}
-                statusLabel={
-                  activeInnings ? `INNINGS ${activeInningsNum} · ${activeInnings.team}` : 'LIVE MATCH'
-                }
+                statusLabel={heroStatusLabel}
               />
             )}
 
@@ -615,18 +704,44 @@ export function MatchPage() {
               <button
                 type="button"
                 onClick={() => setActiveTab('live')}
-                className="flex w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-canvas/70"
+                className="flex w-full items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-canvas/70"
               >
-                <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-lemon text-xs font-black text-charcoal">
-                  ⚡
+                <span
+                  className={`mt-0.5 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-xs font-black ${
+                    latestBall ? ballBadgeClass(latestBall) : 'bg-lemon text-charcoal'
+                  }`}
+                >
+                  {latestBall ? ballBadgeLabel(latestBall) : '⚡'}
                 </span>
                 <span className="min-w-0 flex-1">
-                  <span className="block text-[11px] font-bold text-charcoal/55">Latest ball</span>
-                  <span className="block truncate text-xs font-bold text-charcoal">
+                  <span className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold text-charcoal/55">
+                    <span>Live commentary</span>
+                    {latestBall && (
+                      <span className="rounded-full bg-canvas px-2 py-0.5 text-[10px] font-extrabold text-charcoal">
+                        {latestBall.over}.{latestBall.ball}
+                      </span>
+                    )}
+                  </span>
+                  <span className="mt-0.5 block text-xs font-bold leading-snug text-charcoal">
                     {latestCommentary}
                   </span>
+                  {recentBallsStrip.length > 0 && (
+                    <span
+                      className="mt-2 flex flex-wrap items-center gap-1"
+                      aria-label="Recent deliveries"
+                    >
+                      {recentBallsStrip.map((b) => (
+                        <span
+                          key={b.seq}
+                          className={`inline-flex h-6 min-w-6 items-center justify-center rounded-md px-1.5 text-[10px] font-black ${ballBadgeClass(b)}`}
+                        >
+                          {ballBadgeLabel(b)}
+                        </span>
+                      ))}
+                    </span>
+                  )}
                 </span>
-                <span aria-hidden="true" className="text-charcoal/40">›</span>
+                <span aria-hidden="true" className="mt-2 text-charcoal/40">›</span>
               </button>
 
               <button
@@ -745,14 +860,50 @@ export function MatchPage() {
                     transition={{ duration: 0.16 }}
                     className="space-y-3"
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <h2 className="text-base font-black text-charcoal">Ball-by-ball feed</h2>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h2 className="text-base font-black text-charcoal">Live Commentary</h2>
+                          {activeInnings?.team && (
+                            <span className="rounded-full bg-yellow-card px-2.5 py-0.5 text-[11px] font-extrabold text-charcoal">
+                              {activeInnings.team} batting
+                            </span>
+                          )}
+                        </div>
+                        {recentBallsStrip.length > 0 && (
+                          <div className="mt-1 flex flex-wrap items-center gap-1" aria-label="Last 6 balls">
+                            <span className="mr-1 text-[10px] font-bold uppercase tracking-wide text-charcoal/55">
+                              Recent:
+                            </span>
+                            {recentBallsStrip.map((b) => (
+                              <span
+                                key={b.seq}
+                                className={`inline-flex h-6 min-w-6 items-center justify-center rounded-md px-1.5 text-[10px] font-black ${ballBadgeClass(b)}`}
+                              >
+                                {ballBadgeLabel(b)}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
                       <span className="rounded-full bg-canvas px-3 py-1 text-xs font-bold text-charcoal/70">
-                        {socket.balls.length} balls synced
+                        {currentCycleBalls.length} balls synced
                       </span>
                     </div>
 
-                    {socket.balls.length === 0 ? (
+                    {newBallsCount > 0 && (
+                      <div className="flex justify-center">
+                        <button
+                          type="button"
+                          onClick={jumpToNewestBall}
+                          className="rounded-full bg-charcoal px-4 py-2 text-xs font-extrabold text-lemon soft-pill-shadow transition-opacity hover:opacity-90"
+                        >
+                          New balls ({newBallsCount}) ↑
+                        </button>
+                      </div>
+                    )}
+
+                    {newestFirstBalls.length === 0 ? (
                       loadingMatch ? (
                         <SkeletonList count={4} />
                       ) : (
@@ -769,8 +920,11 @@ export function MatchPage() {
                         aria-label="Live deliveries"
                         className="max-h-[460px] space-y-2.5 overflow-y-auto overscroll-contain pr-1"
                       >
-                        {socket.balls.map((ball) => {
-                          const commentary = commentaryBySeq[ball.seq] || ball.commentary;
+                        {newestFirstBalls.map((ball) => {
+                          const commentary =
+                            commentaryBySeq[ball.seq] ||
+                            ball.commentary ||
+                            formatFallbackCommentary(ball);
                           return (
                             <motion.article
                               key={ball.seq}
@@ -780,13 +934,7 @@ export function MatchPage() {
                               className="flex items-start gap-3 rounded-2xl bg-canvas p-3.5"
                             >
                               <span
-                                className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-xs font-black ${
-                                  ball.wicket
-                                    ? 'bg-lavender text-charcoal'
-                                    : ball.runsOffBat >= 4
-                                      ? 'bg-yellow-card text-charcoal'
-                                      : 'bg-charcoal text-lemon'
-                                }`}
+                                className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-xs font-black ${ballBadgeClass(ball)}`}
                               >
                                 {ballBadgeLabel(ball)}
                               </span>
@@ -794,25 +942,13 @@ export function MatchPage() {
                                 <p className="font-extrabold text-charcoal">
                                   {ball.over}.{ball.ball} · {ball.bowler} to {ball.batter}
                                 </p>
-                                <p className="mt-0.5 text-charcoal/80">
-                                  {commentary || 'Generating commentary...'}
+                                <p className="mt-0.5 text-charcoal/85 leading-snug">
+                                  {commentary}
                                 </p>
                               </div>
                             </motion.article>
                           );
                         })}
-                      </div>
-                    )}
-
-                    {newBallsCount > 0 && (
-                      <div className="flex justify-center pt-1">
-                        <button
-                          type="button"
-                          onClick={jumpToNewestBall}
-                          className="rounded-full bg-charcoal px-4 py-2 text-xs font-extrabold text-lemon soft-pill-shadow transition-opacity hover:opacity-90"
-                        >
-                          New balls ({newBallsCount}) ↓
-                        </button>
                       </div>
                     )}
                   </motion.div>

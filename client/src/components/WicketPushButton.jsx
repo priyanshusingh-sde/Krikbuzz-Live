@@ -1,5 +1,13 @@
-import { useState } from 'react';
-import { getPushPublicKey, subscribePush, unsubscribePush } from '../lib/api.js';
+import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { useAuth } from '../context/AuthContext.jsx';
+import {
+  getAlertStatus,
+  getPushPublicKey,
+  subscribePush,
+  toggleEmailAlerts,
+  unsubscribePush,
+} from '../lib/api.js';
 
 function urlBase64ToUint8Array(base64String) {
   const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
@@ -13,21 +21,70 @@ function urlBase64ToUint8Array(base64String) {
 }
 
 export function WicketPushButton({ matchId = 'demo' }) {
-  const supported =
-    typeof window !== 'undefined' &&
-    'Notification' in window &&
-    'serviceWorker' in navigator &&
-    'PushManager' in window;
-
+  const { user, token } = useAuth();
   const [subscribed, setSubscribed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
 
-  if (!supported) {
+  useEffect(() => {
+    if (!token) {
+      setSubscribed(false);
+      return undefined;
+    }
+    const controller = new AbortController();
+    getAlertStatus(matchId, token, controller.signal)
+      .then((data) => setSubscribed(Boolean(data.subscribed)))
+      .catch(() => {});
+    return () => controller.abort();
+  }, [matchId, token]);
+
+  const tryToggleWebPush = async (enable) => {
+    if (
+      typeof window === 'undefined' ||
+      !('Notification' in window) ||
+      !('serviceWorker' in navigator) ||
+      !('PushManager' in window)
+    ) {
+      return;
+    }
+    try {
+      const reg = await navigator.serviceWorker.getRegistration();
+      if (!reg) return;
+      const existing = await reg.pushManager.getSubscription();
+      if (!enable && existing) {
+        await unsubscribePush(existing.endpoint);
+        await existing.unsubscribe();
+        return;
+      }
+      if (enable) {
+        const keyData = await getPushPublicKey();
+        if (!keyData.enabled || !keyData.publicKey) return;
+        const permission = await Notification.requestPermission();
+        if (permission !== 'granted') return;
+        const sub =
+          existing ||
+          (await reg.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: urlBase64ToUint8Array(keyData.publicKey),
+          }));
+        await subscribePush(matchId, sub.toJSON());
+      }
+    } catch {
+      // Email alert stays active even if optional browser push isn't available
+    }
+  };
+
+  if (!user || !token) {
     return (
-      <span className="sr-only">
-        Wicket alerts unavailable on this browser
-      </span>
+      <Link
+        to="/login"
+        className="inline-flex items-center gap-1.5 rounded-full bg-surface px-3.5 py-2 text-xs font-bold text-charcoal soft-pill-shadow transition-colors hover:bg-lemon dark:bg-[#191D2A] dark:text-lemon"
+      >
+        <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="2.2">
+          <path d="M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.73 21a2 2 0 0 1-3.46 0" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+        Alerts
+      </Link>
     );
   }
 
@@ -36,68 +93,42 @@ export function WicketPushButton({ matchId = 'demo' }) {
     setStatusMsg('');
 
     try {
-      const existingReg = await navigator.serviceWorker.getRegistration();
-      if (!existingReg) {
-        setStatusMsg('Run production build/preview for push alerts');
-        return;
-      }
-      const registration = await navigator.serviceWorker.ready;
-      const existing = await registration.pushManager.getSubscription();
-
-      if (subscribed && existing) {
-        await unsubscribePush(existing.endpoint);
-        await existing.unsubscribe();
-        setSubscribed(false);
-        setStatusMsg('Alerts off');
-        return;
-      }
-
-      const permission = await Notification.requestPermission();
-      if (permission !== 'granted') {
-        setStatusMsg('Permission denied');
-        return;
-      }
-
-      const keyData = await getPushPublicKey();
-      if (!keyData.enabled || !keyData.publicKey) {
-        setStatusMsg('Push keys not set');
-        return;
-      }
-
-      const sub =
-        existing ||
-        (await registration.pushManager.subscribe({
-          userVisibleOnly: true,
-          applicationServerKey: urlBase64ToUint8Array(keyData.publicKey),
-        }));
-
-      await subscribePush(matchId, sub.toJSON());
-      setSubscribed(true);
-      setStatusMsg('Alerts on');
+      const next = !subscribed;
+      const data = await toggleEmailAlerts(matchId, token, next);
+      setSubscribed(Boolean(data.subscribed));
+      setStatusMsg(data.message || (data.subscribed ? `Alerts sent to ${user.email}` : 'Alerts off'));
+      await tryToggleWebPush(Boolean(data.subscribed));
     } catch (err) {
-      setStatusMsg(err.message || 'Could not toggle');
+      setStatusMsg(err.message || 'Could not update alerts');
     } finally {
       setBusy(false);
     }
   };
 
   return (
-    <div className="flex items-center gap-2">
+    <div className="flex flex-wrap items-center gap-2">
       <button
         type="button"
         onClick={handleToggle}
         disabled={busy}
         aria-pressed={subscribed}
-        className={`rounded-full px-3.5 py-2 text-xs font-bold soft-pill-shadow transition-colors disabled:opacity-60 ${
+        className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-bold soft-pill-shadow transition-colors disabled:opacity-60 ${
           subscribed
-            ? 'bg-charcoal text-lemon'
-            : 'bg-surface text-charcoal hover:bg-lemon'
+            ? 'bg-charcoal text-lemon dark:bg-lemon dark:text-charcoal'
+            : 'bg-surface text-charcoal hover:bg-lemon dark:bg-[#191D2A] dark:text-white'
         }`}
       >
+        <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="2.2">
+          <path d="M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.73 21a2 2 0 0 1-3.46 0" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
         {busy ? 'Saving...' : subscribed ? 'Alerts On' : 'Alerts'}
       </button>
       {statusMsg && (
-        <span className="text-[11px] font-semibold text-charcoal/70" role="status" aria-live="polite">
+        <span
+          className="rounded-full bg-surface/90 px-2.5 py-1 text-[11px] font-bold text-charcoal dark:bg-[#191D2A] dark:text-lemon"
+          role="status"
+          aria-live="polite"
+        >
           {statusMsg}
         </span>
       )}

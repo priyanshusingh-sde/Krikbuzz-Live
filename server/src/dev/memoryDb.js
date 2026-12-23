@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import {
   Ball,
   ChatMessage,
+  EmailAlertSubscription,
   Match,
   Prediction,
   PushSubscription,
@@ -36,6 +37,7 @@ function matchesFilter(doc, filter = {}) {
 
 function makeQuery(resolveFn, { stripPassword = false } = {}) {
   let sortSpec = null;
+  let limitCount = null;
   let includePassword = false;
 
   const finalize = () => {
@@ -55,6 +57,9 @@ function makeQuery(resolveFn, { stripPassword = false } = {}) {
           }
           return 0;
         });
+      }
+      if (limitCount !== null) {
+        arr = arr.slice(0, limitCount);
       }
       return arr;
     }
@@ -77,6 +82,10 @@ function makeQuery(resolveFn, { stripPassword = false } = {}) {
     },
     sort(spec) {
       sortSpec = spec;
+      return this;
+    },
+    limit(n) {
+      limitCount = n;
       return this;
     },
     then(onFulfilled, onRejected) {
@@ -133,6 +142,7 @@ export function installDevInMemoryStore() {
   const predictions = [];
   const chats = [];
   const pushSubs = [];
+  const emailAlertSubs = [];
 
   const dupError = (msg) => {
     const err = new Error(msg);
@@ -312,9 +322,34 @@ export function installDevInMemoryStore() {
   };
 
   // ChatMessage
+  ChatMessage.find = (filter = {}) =>
+    makeQuery(() => chats.filter((c) => matchesFilter(c, filter)));
   ChatMessage.create = async (data) => {
     const doc = makeDoc({ ...data, userId: String(data.userId) });
     chats.push(doc);
+    return doc;
+  };
+
+  // EmailAlertSubscription
+  EmailAlertSubscription.find = (filter = {}) =>
+    makeQuery(() => emailAlertSubs.filter((s) => matchesFilter(s, filter)));
+  EmailAlertSubscription.findOne = (filter = {}) =>
+    makeQuery(() => emailAlertSubs.find((s) => matchesFilter(s, filter)) ?? null);
+  EmailAlertSubscription.findOneAndUpdate = async (filter, update = {}, options = {}) => {
+    let doc = emailAlertSubs.find((s) => matchesFilter(s, filter));
+    if (!doc && options.upsert) {
+      doc = makeDoc({
+        enabled: true,
+        lastSentSeq: 0,
+        ...(update.$set || {}),
+        userId: String(update.$set?.userId ?? filter.userId ?? ''),
+      });
+      emailAlertSubs.push(doc);
+      return doc;
+    }
+    if (!doc) return null;
+    if (update.$set) Object.assign(doc, structuredClone(update.$set));
+    doc.updatedAt = new Date();
     return doc;
   };
 
