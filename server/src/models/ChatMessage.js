@@ -49,7 +49,10 @@ const chatMessageSchema = new mongoose.Schema(
   }
 );
 
+export const CHAT_MESSAGE_TTL_SECONDS = 24 * 60 * 60; // 24 hours
+
 chatMessageSchema.index({ matchId: 1, createdAt: -1 });
+chatMessageSchema.index({ createdAt: 1 }, { expireAfterSeconds: CHAT_MESSAGE_TTL_SECONDS });
 
 export const ChatMessage =
   mongoose.models.ChatMessage || mongoose.model('ChatMessage', chatMessageSchema);

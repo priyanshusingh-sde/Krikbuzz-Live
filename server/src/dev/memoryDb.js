@@ -217,7 +217,18 @@ export function installDevInMemoryStore() {
     }
     if (update.$push) {
       for (const [k, v] of Object.entries(update.$push)) {
-        doc[k] = [...(doc[k] ?? []), structuredClone(v)];
+        const current = [...(doc[k] ?? [])];
+        if (v && typeof v === 'object' && Array.isArray(v.$each)) {
+          current.push(...v.$each.map((item) => structuredClone(item)));
+          doc[k] = typeof v.$slice === 'number' && v.$slice < 0
+            ? current.slice(v.$slice)
+            : typeof v.$slice === 'number'
+              ? current.slice(0, v.$slice)
+              : current;
+        } else {
+          current.push(structuredClone(v));
+          doc[k] = current;
+        }
       }
     }
     doc.updatedAt = new Date();

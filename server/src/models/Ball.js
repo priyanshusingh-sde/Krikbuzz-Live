@@ -112,8 +112,11 @@ const ballSchema = new mongoose.Schema(
   }
 );
 
+export const BALL_TTL_SECONDS = 24 * 60 * 60; // 24 hours safety net alongside KEEP_OLD_CYCLES
+
 ballSchema.index({ matchId: 1, seq: 1 }, { unique: true });
 ballSchema.index({ matchId: 1, cycle: 1, seq: 1 });
 ballSchema.index({ matchId: 1, cycle: 1, innings: 1, over: 1 });
+ballSchema.index({ createdAt: 1 }, { expireAfterSeconds: BALL_TTL_SECONDS });
 
 export const Ball = mongoose.models.Ball || mongoose.model('Ball', ballSchema);

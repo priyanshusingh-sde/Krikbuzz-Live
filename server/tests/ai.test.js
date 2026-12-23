@@ -54,7 +54,16 @@ function createInMemoryAiDb() {
       if (!m) return null;
       if (update.$push) {
         for (const [k, v] of Object.entries(update.$push)) {
-          m[k] = [...(m[k] ?? []), v];
+          const current = [...(m[k] ?? [])];
+          if (v && typeof v === 'object' && Array.isArray(v.$each)) {
+            current.push(...v.$each);
+            m[k] = typeof v.$slice === 'number' && v.$slice < 0
+              ? current.slice(v.$slice)
+              : current;
+          } else {
+            current.push(v);
+            m[k] = current;
+          }
         }
       }
       if (update.$set) {

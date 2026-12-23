@@ -70,10 +70,13 @@ const predictionSchema = new mongoose.Schema(
   }
 );
 
+export const PREDICTION_TTL_SECONDS = 24 * 60 * 60; // 24 hours
+
 predictionSchema.index(
   { matchId: 1, cycle: 1, userId: 1, innings: 1, over: 1 },
   { unique: true }
 );
+predictionSchema.index({ createdAt: 1 }, { expireAfterSeconds: PREDICTION_TTL_SECONDS });
 
 export const Prediction =
   mongoose.models.Prediction || mongoose.model('Prediction', predictionSchema);

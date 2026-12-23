@@ -808,7 +808,7 @@ export async function generateAndSaveInningsSummary({
 
   await Match.findOneAndUpdate(
     { matchId },
-    { $push: { inningsSummaries: record } },
+    { $push: { inningsSummaries: { $each: [record], $slice: -10 } } },
     { new: true }
   );
 
