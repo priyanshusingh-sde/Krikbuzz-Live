@@ -97,6 +97,7 @@ npm run dev
 | `REDIS_URL` | blank | Optional Redis URL for pub/sub, leader lock & shared rate limits |
 | `INSTANCE_ID` | random | Optional unique server instance identifier |
 | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` / `VAPID_SUBJECT` | blank | Optional Web Push keys (`npx web-push generate-vapid-keys`) |
+| `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASS` / `SMTP_FROM` | `smtp.gmail.com` / `465` / blank | Optional Gmail SMTP wicket alerts (use a 16-char Google App Password) |
 
 ### Client (`client/.env`)
 
@@ -162,7 +163,28 @@ Only the instance holding `krikbuzz:simulator:leader:demo` (renewed via atomic L
 - **Web Push for wickets**: Generate keys with `npx web-push generate-vapid-keys`, set `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY` in `server/.env`, and click **Wicket Alerts** on a production/preview build (`npm run build && npm run preview --workspace=client`). Notifications fire **only** on wickets and auto-prune expired `404`/`410` subscriptions.
 - **Voice Ask the match**: Uses Web Speech API (`SpeechRecognition` / `webkitSpeechRecognition`, `en-IN`) when available and cleanly falls back to the text input on unsupported browsers.
 
-## Deployment Recommendation
+## OOP Architecture
 
-- **Backend (`/server`)**: Deploy on **Render** or **Railway** (persistent Node process required for `/ws` and the ball simulator; attach managed MongoDB Atlas and optional Redis).
-- **Frontend (`/client`)**: Deploy `client/dist` on **Vercel** or **Netlify** with `VITE_API_URL` and `VITE_WS_URL` pointing to your backend origin, and add the frontend origin to `CORS_ORIGIN`.
+- **Backend (`server/src/`)**:
+  - `BaseNotificationService` → `EmailAlertService` (HTML-escaped templates, Gmail SMTP) & `PushNotificationService` (VAPID Web Push).
+  - `BaseLlmProvider` → `GeminiProvider` & `OpenAiCompatibleProvider`, orchestrated by `LlmClient` with private rate-budget/cooldown state, retries, and `AbortController` timeouts.
+  - `CompositeModerator` chaining `BlocklistModerator` (English + Hinglish) and `LlmModerator`.
+  - `BaseSlidingWindowLimiter` → `InMemorySlidingWindowLimiter` & `RedisSlidingWindowLimiter`, alongside `RedisClusterBridge`, `SimulatorLeaderLock`, and `RedisRateLimitStore`.
+  - `WebSocketHub` encapsulating per-match rooms, gap-free MongoDB replay, stale-`since` server-head self-healing, single serialization, and heartbeats.
+- **Frontend (`client/src/`)**:
+  - `KrikbuzzApiClient` + `ApiError` (automatic `401` session-expiry cleanup).
+  - `MatchSocketClient` (sequence deduplication, backoff with jitter, self-healing) wrapped by `useMatchSocket`.
+  - `OfflineScorecardStore` for offline scorecard persistence.
+  - `ErrorBoundary` class component wrapping `<App />` for safe runtime recovery.
+
+## Data Retention Policy (MongoDB Atlas)
+
+- **`users`** (login details): kept permanently.
+- **`emailalertsubscriptions` / `pushsubscriptions`**: kept while active (`404`/`410` push endpoints auto-pruned).
+- **`chatmessages`**, **`balls`**, and **`predictions`**: 24-hour TTL indexes (`expireAfterSeconds: 86400`); simulator also prunes old ball cycles beyond `KEEP_OLD_CYCLES`.
+- **`matches.inningsSummaries`**: capped at the latest 10 summaries (`$slice: -10`).
+
+## Deployment (Render + Vercel)
+
+- **Backend (`/server`)**: Pre-configured via `render.yaml` on **Render** (persistent Node process for `/ws` and the ball simulator; connect MongoDB Atlas `MONGODB_URI`, set `CORS_ORIGIN` to your Vercel URL, and optionally add `SMTP_*`, `GEMINI_API_KEY`/`GROQ_API_KEY`, `REDIS_URL`, and `VAPID_*`).
+- **Frontend (`/client`)**: Pre-configured via `client/vercel.json` on **Vercel** (set Root Directory to `client`, `VITE_API_URL=https://<your-render>.onrender.com`, and `VITE_WS_URL=wss://<your-render>.onrender.com/ws`).
