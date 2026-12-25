@@ -539,18 +539,18 @@ export function MatchPage() {
         </div>
 
         {/* Minimal Detail Header matching Screen 3 (< Back, Share, Alerts) */}
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <Link
             to="/"
             aria-label="Back to matches"
-            className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-surface text-charcoal soft-pill-shadow transition-transform hover:-translate-x-0.5"
+            className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-surface text-charcoal soft-pill-shadow transition-transform hover:-translate-x-0.5"
           >
             <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2.4">
               <path d="m15 18-6-6 6-6" strokeLinecap="round" strokeLinejoin="round" />
             </svg>
           </Link>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center justify-end gap-2">
             <WicketPushButton matchId={matchId} />
             <button
               type="button"
@@ -575,9 +575,9 @@ export function MatchPage() {
         </div>
 
         {/* Responsive 2-column Desktop / Stacked Mobile Layout */}
-        <div className="grid gap-6 lg:grid-cols-12 lg:items-start">
+        <div className="grid gap-5 lg:grid-cols-12 lg:items-start lg:gap-6">
           {/* LEFT COLUMN: Wallet Hero Card + Title + 3-Stat Pill + Quick Actions + Info List */}
-          <div className="space-y-4 lg:sticky lg:top-[80px] lg:col-span-5">
+          <div className="min-w-0 space-y-4 lg:sticky lg:top-[80px] lg:col-span-5">
             {loadingMatch && !scorecard ? (
               <div className="h-48 animate-pulse rounded-[26px] bg-yellow-card/70 p-6 wallet-hero-shadow" aria-busy="true" />
             ) : matchError && !scorecard ? (
@@ -804,7 +804,7 @@ export function MatchPage() {
           </div>
 
           {/* RIGHT COLUMN: Accessible 6-Tab Pill Bar + White Rounded Detail Card */}
-          <div className="space-y-4 lg:col-span-7">
+          <div className="min-w-0 space-y-4 lg:col-span-7">
             <div
               role="tablist"
               aria-label="Match sections"
@@ -848,7 +848,7 @@ export function MatchPage() {
               id={`panel-${activeTab}`}
               role="tabpanel"
               aria-labelledby={`tab-${activeTab}`}
-              className="rounded-[26px] bg-surface p-5 wallet-card-shadow sm:p-6"
+              className="rounded-[26px] bg-surface p-4 wallet-card-shadow sm:p-6"
             >
               <AnimatePresence mode="wait" initial={false}>
                 {activeTab === 'live' && (

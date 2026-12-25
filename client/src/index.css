@@ -26,6 +26,7 @@
     color: var(--color-charcoal);
     font-family: var(--font-sans);
     min-height: 100%;
+    overflow-x: clip;
     -webkit-font-smoothing: antialiased;
     transition: background-color 280ms ease, color 280ms ease;
   }

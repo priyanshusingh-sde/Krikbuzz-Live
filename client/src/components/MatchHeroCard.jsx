@@ -21,7 +21,7 @@ export const MatchHeroCard = memo(function MatchHeroCard({
       <svg
         aria-hidden="true"
         viewBox="0 0 260 150"
-        className="pointer-events-none absolute -bottom-2 -right-2 h-32 w-56 opacity-95 sm:h-36 sm:w-64"
+        className="pointer-events-none absolute -bottom-2 -right-2 h-24 w-44 opacity-90 sm:h-36 sm:w-64 sm:opacity-95"
       >
         <path
           d="M36 92 L41 104 L54 100 L48 112 L59 120 L46 122 L47 135 L36 126 L25 135 L26 122 L13 120 L24 112 L18 100 L31 104 Z"
@@ -43,13 +43,13 @@ export const MatchHeroCard = memo(function MatchHeroCard({
       </svg>
 
       <div className="relative z-10 flex items-start justify-between gap-3">
-        <div className="max-w-[68%]">
+        <div className="min-w-0 max-w-[66%]">
           <p className="text-[11px] font-extrabold uppercase tracking-wider text-charcoal/70">
             {statusLabel || 'LIVE MATCH'}
           </p>
           <h2
-            className={`mt-1 font-black leading-[1.08] tracking-tight text-charcoal ${
-              compact ? 'text-xl sm:text-2xl' : 'text-2xl sm:text-3xl'
+            className={`mt-1 break-words font-black leading-[1.08] tracking-tight text-charcoal ${
+              compact ? 'text-lg sm:text-2xl' : 'text-xl sm:text-3xl'
             }`}
           >
             {title}
@@ -74,7 +74,7 @@ export const MatchHeroCard = memo(function MatchHeroCard({
               Batting: {battingTeam}
             </span>
           )}
-          <p className="text-4xl font-black tracking-tight text-charcoal sm:text-5xl">
+          <p className="text-3xl font-black tracking-tight text-charcoal sm:text-5xl">
             <RollingScore value={scoreValue} />
           </p>
         </div>

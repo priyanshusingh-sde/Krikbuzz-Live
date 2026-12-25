@@ -528,7 +528,7 @@ export function MatchesPage() {
                             {card.subtitle}
                           </p>
                         </div>
-                        <div className="shrink-0">
+                        <div className="shrink-0 scale-90 sm:scale-100">
                           <FeatureCardArtwork variant={card.artwork} />
                         </div>
                       </div>
