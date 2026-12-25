@@ -1,6 +1,7 @@
+import { memo } from 'react';
 import { RollingScore } from './ScoreEffects.jsx';
 
-export function MatchHeroCard({
+export const MatchHeroCard = memo(function MatchHeroCard({
   title,
   teamLabel,
   battingTeam,
@@ -80,9 +81,9 @@ export function MatchHeroCard({
       </div>
     </div>
   );
-}
+});
 
-export function FeatureCardArtwork({ variant }) {
+export const FeatureCardArtwork = memo(function FeatureCardArtwork({ variant }) {
   switch (variant) {
     case 'live':
       return (
@@ -152,4 +153,4 @@ export function FeatureCardArtwork({ variant }) {
         </svg>
       );
   }
-}
+});
