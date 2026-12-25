@@ -1161,9 +1161,9 @@ export function MatchPage() {
                     transition={{ duration: 0.16 }}
                     className="space-y-3"
                   >
-                    <div className="flex items-center justify-between">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <h2 className="text-base font-black text-charcoal">Fan Chat</h2>
-                      <span className="rounded-full bg-canvas px-3 py-1 text-[11px] font-bold text-charcoal/65">
+                      <span className="whitespace-nowrap rounded-full bg-canvas px-3 py-1 text-[11px] font-bold text-charcoal/65">
                         5 msgs / 10s · Moderated
                       </span>
                     </div>
@@ -1216,7 +1216,7 @@ export function MatchPage() {
                       </p>
                     ) : (
                       <form onSubmit={handleChatSend} className="space-y-2">
-                        <div className="flex gap-2">
+                        <div className="flex min-w-0 items-center gap-2">
                           <input
                             type="text"
                             maxLength={280}
@@ -1224,12 +1224,12 @@ export function MatchPage() {
                             onChange={(e) => setChatInput(e.target.value)}
                             aria-label="Chat message"
                             placeholder="Cheer your team..."
-                            className="flex-1 rounded-full bg-canvas px-4 py-2.5 text-sm font-medium text-charcoal placeholder:text-charcoal/45"
+                            className="min-w-0 flex-1 rounded-full bg-canvas px-3.5 py-2.5 text-sm font-medium text-charcoal placeholder:text-charcoal/45 sm:px-4"
                           />
                           <button
                             type="submit"
                             disabled={chatBusy || !chatInput.trim()}
-                            className="rounded-full bg-charcoal px-5 py-2.5 text-sm font-bold text-white disabled:opacity-50"
+                            className="shrink-0 whitespace-nowrap rounded-full bg-charcoal px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50 sm:px-5"
                           >
                             {chatBusy ? '...' : 'Send'}
                           </button>

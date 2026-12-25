@@ -263,7 +263,7 @@ export function AskMatchPanel({ matchId = 'demo', onAsk = askMatch }) {
         <label htmlFor="ask-question-input" className="block text-sm font-extrabold text-charcoal">
           Ask the match (grounded in live data only)
         </label>
-        <div className="flex flex-col gap-2 sm:flex-row">
+        <div className="flex min-w-0 flex-col gap-2 sm:flex-row">
           <input
             id="ask-question-input"
             type="text"
@@ -271,9 +271,9 @@ export function AskMatchPanel({ matchId = 'demo', onAsk = askMatch }) {
             maxLength={240}
             onChange={(e) => setQuestion(e.target.value)}
             placeholder="e.g. Who is the top scorer?"
-            className="flex-1 rounded-full bg-canvas px-4 py-2.5 text-sm font-medium text-charcoal placeholder:text-charcoal/45"
+            className="min-w-0 flex-1 rounded-full bg-canvas px-4 py-2.5 text-sm font-medium text-charcoal placeholder:text-charcoal/45"
           />
-          <div className="flex gap-2">
+          <div className="flex shrink-0 gap-2">
             {voiceSupported && (
               <button
                 type="button"
