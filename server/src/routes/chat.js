@@ -73,7 +73,7 @@ export function createChatRouter(options = {}) {
       }
 
       // Enforce per-user sliding window (5 messages / 10 seconds) BEFORE LLM moderation
-      const rate = rateLimiter.consume(req.user.id);
+      const rate = await rateLimiter.consume(req.user.id);
       if (!rate.allowed) {
         const retryAfterSec = Math.max(1, Math.ceil(rate.retryAfterMs / 1000));
         res.set('Retry-After', String(retryAfterSec));
