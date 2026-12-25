@@ -6,7 +6,13 @@ export async function connectDB(uri) {
   }
 
   mongoose.set('strictQuery', true);
-  await mongoose.connect(uri, { serverSelectionTimeoutMS: 5000 });
+  await mongoose.connect(uri, {
+    maxPoolSize: 20,
+    minPoolSize: 2,
+    serverSelectionTimeoutMS: 5000,
+    socketTimeoutMS: 45_000,
+    family: 4,
+  });
   return mongoose.connection;
 }
 
