@@ -16,7 +16,7 @@
   --color-sky-soft: #DCEEFF;
   --color-mint-soft: #DCF6E8;
   --font-sans: "Ubuntu", Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --font-brand: "Oi", "Climate Crisis", Georgia, serif;
+  --font-brand: "Oi", Georgia, serif;
 }
 
 @layer base {
