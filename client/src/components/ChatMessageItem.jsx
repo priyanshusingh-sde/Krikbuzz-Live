@@ -1,3 +1,5 @@
+import { memo } from 'react';
+
 function formatTime(value) {
   if (!value) return '';
   const date = new Date(value);
@@ -9,7 +11,7 @@ function formatTime(value) {
  * Renders a fan chat message safely as plain JSX text nodes.
  * Never uses dangerouslySetInnerHTML so untrusted chat content cannot inject HTML/JS.
  */
-export function ChatMessageItem({ message, isOwn = false }) {
+export const ChatMessageItem = memo(function ChatMessageItem({ message, isOwn = false }) {
   const timeLabel = formatTime(message?.createdAt);
 
   return (
@@ -38,4 +40,4 @@ export function ChatMessageItem({ message, isOwn = false }) {
       </p>
     </article>
   );
-}
+});
